@@ -40,14 +40,22 @@ Datasets are switchable in the UI. Every row is tagged with `dataset_id`.
 - Use the new key names:
   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_...`) instead of the anon key.
   - `SUPABASE_SECRET_KEY` (`sb_secret_...`) instead of `service_role`.
-- Use `DATABASE_URL` (session pooler) for migrations and imports.
 - All reads and writes happen server-side with `SUPABASE_SECRET_KEY`.
-- RLS stays on for every table, with no public policies.
+- RLS stays on for every table, with no public policies (and no grants to `anon`/`authenticated`).
+
+## Database access (rule)
+
+Claude Code cloud sessions cannot reach Postgres directly (the sandbox proxy carries HTTPS only). So:
+
+- **Migrations:** `npm run db:apply` (`scripts/db/apply.ts`) runs `supabase/migrations/*.sql` in filename order through the Supabase Management API, using only `POST https://api.supabase.com/v1/projects/{SUPABASE_PROJECT_REF}/database/query` with `SUPABASE_ACCESS_TOKEN`. It records each one in `public.schema_migrations` and skips those already applied. From a laptop or CI, `npm run db:apply -- --via=postgres` does the same over `DATABASE_URL`. Never edit an applied migration; add a new file (`<YYYYMMDDHHMMSS>_<name>.sql`).
+- **Data import and all app reads/writes:** the Supabase API over HTTPS with `SUPABASE_SECRET_KEY`.
+- **The access token only has the Database read-write permission.** Use no other Management API endpoint. If any call returns 401/403, stop and tell the user the exact endpoint.
+- **Never print token or key values** (not in logs, errors, commits or messages).
 
 ## Gemini
 
 - `GEMINI_API_KEY` uses Google's new `AQ.` key format. Use the latest `@google/genai` SDK and call the native Gemini API (not the OpenAI-compatible endpoint).
-- The `/api/health` route (built in Stage 1) calls the models list, prints the available Gemini models, and tests every Flash and Flash-Lite candidate with forced function calls.
+- `/api/health` makes at most one Gemini call by default (a forced function call to `GEMINI_MODEL`). `/api/health?deep=1` with the header `x-health-token: <HEALTH_TOKEN>` also lists the available Gemini models and tests every Flash and Flash-Lite candidate with forced function calls.
   - `GEMINI_MODEL` is the newest Flash model that answers reliably: it must succeed on 3 test calls in a row. The newest model alone is not enough.
   - `GEMINI_FALLBACK_MODEL` is the next reliable model (another Flash model, or Flash-Lite if no other Flash model is reliable).
 - The Copilot gets its model from `getLlmProvider()` in `src/lib/llm`. A 503 (or a timed-out attempt) is retried twice with backoff, then the request switches to `GEMINI_FALLBACK_MODEL`. The UI shows the result's `notice` ("Model busy, retried…") with `<ModelNotice>` instead of failing.
@@ -67,12 +75,15 @@ Datasets are switchable in the UI. Every row is tagged with `dataset_id`.
 
 - **Next.js 16 with Cache Components.** Data is dynamic by default. Anything that reads request data (the dataset cookie, database queries) must render inside `<Suspense>`, or the build fails. Route handlers that must never be prerendered call `await connection()` first. Read the bundled docs in `node_modules/next/dist/docs/` before using an unfamiliar API (see `AGENTS.md`).
 - **Environment.** Variable names live in `src/lib/env-schema.ts`. Server code reads values with `requireEnv("NAME", ...)` from `src/lib/env.ts`, asking only for what it uses. A missing variable shows in a banner, in the server log at startup, and in `/api/health`.
-- **Data access.** `getSupabaseAdmin()` in `src/lib/supabase/server.ts` is the only data client (secret key, server only). `withPostgres()` in `src/lib/db/postgres.ts` (`DATABASE_URL`) is for migrations, imports and health checks.
+- **Data access.** `getSupabaseAdmin()` in `src/lib/supabase/server.ts` is the only data client in the app (secret key, server only). SQL for migrations and the health check goes through a `SqlRunner` (`src/lib/db/sql-runner.ts`: Management API; `src/lib/db/postgres-runner.ts`: `DATABASE_URL`).
+- **Schema (Stage 2).** One table per data sheet (`event`, `targets`, `owners`, `campaigns`, `daily_marketing`, `people`, `interactions`, `registrations`, `registration_history`, `checkins`), keyed by `(dataset_id, <the dataset's own id>)`, plus `datasets`, `tasks`, `action_items`, `thresholds`, `edit_log` and `original_snapshot`. Timestamps are `timestamptz` (source values are IST). Column meanings: `docs/data_dictionary.md`. Join on IDs; the name columns on fact tables are the source's display labels.
+- **Edits are logged by a trigger.** Every insert/update/delete on the source and management tables writes `edit_log` (one row per changed field). When the app edits data, create the Supabase client with the header `x-edited-by: <who>` so the log names the editor. `x-edit-source: import` (used by the importer) skips logging. Undo an edit by writing `old_value` back and setting `reverts_edit_id`. `select public.reset_dataset('campusfest_2025')` (or `supabase.rpc("reset_dataset", ...)`) restores the imported values from `original_snapshot` and keeps tasks.
+- **Data scripts.** `npm run db:import` (idempotent import of the workbook, batches of 500), `npm run db:check-counts [-- --values]` (DB vs workbook, per table; `--values` compares every field), `npm run docs:data-dictionary`. Scripts must not import `server-only` modules; they read env with `readEnv(process.env, ...)` and load `.env.local` when it exists.
 - **Datasets.** The registry is `src/lib/datasets.ts`. Server code gets the selected dataset with `getActiveDatasetId()` from `src/lib/active-dataset.ts` (cookie `rdv_dataset`). Show `<SimulatedBadge>` wherever simulated data appears.
 - **LLM.** Provider-neutral types are in `src/lib/llm/types.ts`; Gemini is `src/lib/llm/gemini.ts`; retry and fallback is `src/lib/llm/fallback.ts`. Model-ranking rules are in `src/lib/llm/model-selection.ts`.
 - **Tests.** `npm test` runs Vitest (`src/**/*.test.ts`). Also run `npm run typecheck` and `npm run lint` before committing.
 
 ## Running in a Claude Code cloud session
 
-- Start the dev server with `NODE_USE_ENV_PROXY=1 npm run dev`. Node's `fetch` ignores the sandbox's HTTPS proxy without it, so Supabase and Gemini calls fail.
-- The sandbox proxy carries HTTPS only, so a raw Postgres connection through `DATABASE_URL` is refused there. Migrations and imports over `DATABASE_URL` must run somewhere else (the user's machine, CI, or Vercel). Code that needs `DATABASE_URL` cannot be verified end to end from a cloud session.
+- Prefix anything that makes network calls with `NODE_USE_ENV_PROXY=1` (`npm run dev`, `npm run db:apply`, `npm run db:import`, `npm run db:check-counts`). Node's `fetch` ignores the sandbox's HTTPS proxy without it.
+- The sandbox proxy carries HTTPS only, so `DATABASE_URL` (raw Postgres) is refused there. Use the Management API path, which is the default.
