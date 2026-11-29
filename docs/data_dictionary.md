@@ -208,5 +208,22 @@ Defined in `supabase/migrations/`. All have `dataset_id` and RLS on with no poli
 | `action_items` | Follow-ups from a review or decision, optionally under a task. |
 | `thresholds` | Per-campaign decision rules: metric, direction, scale_at, change_at, stop_at, check_date. Assumptions, not sourced facts. |
 | `edit_log` | Every edit: table, row_id, field, old and new value, when and by whom. Written by a trigger. |
-| `original_snapshot` | The imported rows, untouched, for resets. |
+| `original_snapshot` | The imported (or seeded) rows, untouched, for resets. |
 | `schema_migrations` | Migrations applied by `scripts/db/apply.ts`. |
+| `private.seed_staging` | Chunks (at most 1,000 rows) of a simulated dataset waiting for `private.apply_simulated_seed()`; empty after a seed. |
+
+## Simulated dataset: rdv_2026_plan
+
+Rendezvous 2026 (IIT Delhi, 28 Sep–1 Oct 2026), simulated from our strategy deck by `npm run db:seed-rdv`
+(`scripts/seed_rdv_2026.ts`). Every planning number, its source (deck slide or assumption) and the demo
+stories are in `config/rdv_2026_plan.ts`.
+
+- **Same tables, same values.** It fills the same source tables as campusfest_2025 and uses only the enum values
+  campusfest_2025 uses (person_type, first_touch_source, event_type, status, result, verification, source,
+  platform, channel), so the metrics work on both datasets unchanged. Every row has `is_simulated = true`.
+- **Campaigns.** Five bets (`RDV-B1`…`RDV-B5`) and three always-on channels (`RDV-AO1`…`RDV-AO3`). The
+  always-on channels' spend is existing RDV spend that is not modelled: it is recorded as 0, and their cost per
+  attendee is "not modelled", never 0. Owners are four roles, not people.
+- **Loading.** The seed deletes and rewrites the dataset and its `original_snapshot` in one transaction, tagged as
+  an import (not logged in `edit_log`); `reset_dataset('rdv_2026_plan')` restores the seeded values. Re-running
+  it with the same config gives identical content.

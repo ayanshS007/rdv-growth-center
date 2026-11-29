@@ -9,8 +9,14 @@ export type RunnerVia = SqlRunner["via"];
  * - "management-api" (default when SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_REF
  *   are set): HTTPS, works from Claude Code cloud sessions;
  * - "postgres": DATABASE_URL, for a laptop or CI.
+ *
+ * timeoutMs and retries apply to the Management API runner (default 120 s, 3
+ * retries on 429/5xx); pass retries: 0 for a statement that must not run twice.
  */
-export async function createRunnerFromEnv(via?: RunnerVia): Promise<SqlRunner> {
+export async function createRunnerFromEnv(
+  via?: RunnerVia,
+  options: { timeoutMs?: number; retries?: number } = {},
+): Promise<SqlRunner> {
   const env = process.env;
   const chosen: RunnerVia =
     via ?? (env.SUPABASE_ACCESS_TOKEN?.trim() && env.SUPABASE_PROJECT_REF?.trim() ? "management-api" : "postgres");
@@ -21,7 +27,12 @@ export async function createRunnerFromEnv(via?: RunnerVia): Promise<SqlRunner> {
       "SUPABASE_ACCESS_TOKEN",
       "SUPABASE_PROJECT_REF",
     );
-    return createManagementApiRunner({ accessToken: SUPABASE_ACCESS_TOKEN, projectRef: SUPABASE_PROJECT_REF });
+    return createManagementApiRunner({
+      accessToken: SUPABASE_ACCESS_TOKEN,
+      projectRef: SUPABASE_PROJECT_REF,
+      timeoutMs: options.timeoutMs,
+      retries: options.retries,
+    });
   }
   return createPostgresRunner(readEnv(env, "DATABASE_URL").DATABASE_URL);
 }
