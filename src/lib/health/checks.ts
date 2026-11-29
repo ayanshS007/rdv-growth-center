@@ -310,12 +310,15 @@ function checkGemini(): Promise<CheckResult> {
         recommended.primary && `GEMINI_MODEL=${recommended.primary}`,
         recommended.fallback && `GEMINI_FALLBACK_MODEL=${recommended.fallback}`,
       ].filter(Boolean);
-      throw new CheckFailure(problems.join(" "), {
-        detail,
-        hint: set.length
-          ? `Set ${set.join(" and ")}.`
-          : "Every candidate is busy or failing. Gemini overload is usually temporary: run /api/health again in a few minutes.",
-      });
+      const reliableNow = reliability.filter((r) => r.reliable).map((r) => r.model);
+      const hint = !recommended.primary
+        ? "No Flash model is reliable right now (Google returned 503 or timed out). " +
+          (reliableNow.length
+            ? `Reliable right now: ${reliableNow.join(", ")}. `
+            : "No candidate is reliable right now. ") +
+          "Gemini overload is usually temporary: run /api/health again later."
+        : `Set ${set.join(" and ")}.`;
+      throw new CheckFailure(problems.join(" "), { detail, hint });
     }
     return { detail };
   });
