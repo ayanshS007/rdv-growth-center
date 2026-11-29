@@ -761,16 +761,18 @@ export const RDV_2026_PLAN: RdvPlan = {
       { campaignId: "RDV-B2", date: "2026-10-03", amountInr: -700 }, // assumption: a vendor credit after the fest
     ],
     interactions: {
+      // Trimmed to keep the database under its 250 MB budget: every lead keeps
+      // its first page visit; follow-up actions are rarer. No demo story uses them.
       lead: {
-        brochureDownload: 0.35, // assumption
-        nurtureEmailSent: 0.5, // assumption
-        nurtureEmailOpenedOfSent: 0.55, // assumption
-        nurtureEmailClickedOfOpened: 0.35, // assumption
+        brochureDownload: 0.15, // assumption
+        nurtureEmailSent: 0.2, // assumption
+        nurtureEmailOpenedOfSent: 0.5, // assumption
+        nurtureEmailClickedOfOpened: 0.3, // assumption
         optedOutOfSent: 0.08, // assumption
-        eventQuestion: 0.05, // assumption
-        registrationStart: 0.25, // assumption
+        eventQuestion: 0.03, // assumption
+        registrationStart: 0.12, // assumption
       }, // assumption: share of unregistered leads with each action
-      registrant: { pageVisit: 0.1, registrationStart: 0.15 }, // assumption: kept light
+      registrant: { pageVisit: 0.03, registrationStart: 0.05 }, // assumption: kept light
     },
   },
 };
