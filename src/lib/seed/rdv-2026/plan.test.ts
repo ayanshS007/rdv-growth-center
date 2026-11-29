@@ -14,12 +14,12 @@ const byId = (id: string) => plan.campaigns.find((c) => c.id === id)!;
 describe("config/rdv_2026_plan.ts", () => {
   it("tags every number with where it comes from", () => {
     // A line that sets a constant or a property to a number (or a list of
-    // numbers) must say "deck slide 1", "deck slide 2" or "assumption".
+    // numbers) must say "deck slide 1", "deck slide 2", "deck model" or "assumption".
     const numberValue = /(?:^\s*const [A-Z_]+ = -?\d|(?:^|[\s{,(])"?[A-Za-z]+"?: (?:-?\d|\[\s*-?\d))/;
     const untagged = readFileSync(CONFIG_FILE, "utf8")
       .split("\n")
       .map((line, i) => ({ line, n: i + 1 }))
-      .filter(({ line }) => numberValue.test(line.split("//")[0]) && !/\/\/ (deck slide [12]|assumption)/.test(line));
+      .filter(({ line }) => numberValue.test(line.split("//")[0]) && !/\/\/ (deck slide [12]|deck model|assumption)/.test(line));
     expect(untagged).toEqual([]);
   });
 
@@ -33,7 +33,7 @@ describe("config/rdv_2026_plan.ts", () => {
     expect(plan.targets).toMatchObject({
       effectiveAt: "2026-08-01T09:00:00+05:30",
       uniqueExternalVisitorsGoal: 31_440,
-      marketingBudgetInr: 188_465,
+      marketingBudgetInr: 188_453,
       registrationGoal: Math.round(31_440 / 0.72), // 43,667
       identifiedExternalPeopleGoal: Math.round((Math.round(31_440 / 0.72) * 3_600) / 3_200), // 49,125
     });
@@ -66,7 +66,9 @@ describe("config/rdv_2026_plan.ts", () => {
     expect(sum(bets.map((b) => b.plannedBudgetInr))).toBe(plan.targets.marketingBudgetInr);
     expect(sum(bets.map((b) => b.plannedSignUps))).toBe(plan.funnel.signUps);
     expect(sum(bets.map((b) => b.plannedImpressions))).toBe(plan.funnel.impressions);
-    // The deck's budgets, to Rs 0.1k.
+    // The cost model's exact bet costs, which slide 2 shows rounded to Rs 0.1k.
+    expect(bets.map((b) => b.plannedBudgetInr)).toEqual([29_684, 34_977, 49_354, 28_662, 45_776]);
+    expect(plan.targets.marketingBudgetInr).toBe(188_453);
     expect(bets.map((b) => Math.round(b.plannedBudgetInr / 100) / 10)).toEqual([29.7, 35.0, 49.4, 28.7, 45.8]);
     // Planned cost per head for Creator Links is about Rs 67.
     expect(byId("RDV-B5").plannedBudgetInr / byId("RDV-B5").plannedAttendees).toBeCloseTo(67.3, 1);

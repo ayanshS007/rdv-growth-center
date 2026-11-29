@@ -4,6 +4,7 @@
  * Each value carries a one-line source tag:
  *   deck slide 1  the attendee-sizing slide (base / stretch / ceiling, the funnel for the added attendees)
  *   deck slide 2  the bets slide (the five bets, their budgets and KPIs, the launch roadmap)
+ *   deck model    our cost model behind the deck (slide 2 shows these rounded)
  *   assumption    ours, not in the deck
  *
  * scripts/seed_rdv_2026.ts takes every planning number from here; nothing
@@ -15,7 +16,7 @@
  */
 import { addDays, allocateByWeight } from "@/lib/seed/allocate";
 
-export type SourceTag = "deck slide 1" | "deck slide 2" | "assumption";
+export type SourceTag = "deck slide 1" | "deck slide 2" | "deck model" | "assumption";
 
 // --- Headline numbers ---------------------------------------------------------------
 
@@ -24,7 +25,7 @@ const STRETCH_ATTENDEES = 31_440; // deck slide 1: the attendee goal (base + the
 const STRETCH_ADD = 8_590; // deck slide 1: added attendees the five bets must deliver (stretch - base)
 const CEILING_ATTENDEES = 38_110; // deck slide 1: the most the venue and gates can take
 const SHOW_UP_RATE = 0.72; // deck slide 1: share of sign-ups who check in
-const MARKETING_BUDGET_INR = 188_465; // deck slide 2: total budget of the five bets
+const MARKETING_BUDGET_INR = 188_453; // deck model, slide 2 shows rounded: the five bet costs summed
 const FUNNEL_IMPRESSIONS = 852_000; // deck slide 1: 8.52 lakh impressions for the added attendees
 const FUNNEL_REGISTER_RATE = 0.014; // deck slide 1: 1.4% of impressions register
 const FUNNEL_SIGN_UPS = 11_930; // deck slide 1: sign-ups for the added attendees
@@ -258,7 +259,8 @@ interface BetInput {
   platform: string;
   window: LaunchWindow;
   addedAttendees: number;
-  budgetThousandInr: number;
+  /** Whole INR, from the cost model; slide 2 shows it rounded to Rs 0.1k. */
+  costInr: number;
   simulation: PlanCampaign["simulation"];
 }
 
@@ -275,7 +277,7 @@ const BET_INPUTS: BetInput[] = [
     platform: "campaign link analytics", // assumption: nearest campusfest_2025 platform
     window: { startWeeksBefore: 6, endWeeksBefore: 3 }, // deck slide 2: T-6 to T-3
     addedAttendees: 1_720, // deck slide 2
-    budgetThousandInr: 29.7, // deck slide 2: Rs 29.7k
+    costInr: 29_684, // deck model, slide 2 shows rounded (Rs 29.7k)
     simulation: {
       signUpFactor: 1.16, // assumption: demo story, sign-ups beat plan
       showUpRate: 0.745, // assumption: teams that sign up turn up
@@ -297,7 +299,7 @@ const BET_INPUTS: BetInput[] = [
     platform: "campaign link analytics", // assumption: nearest campusfest_2025 platform
     window: { startWeeksBefore: 8, endWeeksBefore: 4 }, // deck slide 2: T-8 to T-4
     addedAttendees: 1_750, // deck slide 2
-    budgetThousandInr: 35.0, // deck slide 2: Rs 35.0k
+    costInr: 34_977, // deck model, slide 2 shows rounded (Rs 35.0k)
     simulation: {
       signUpFactor: 1.03, // assumption: on plan
       showUpRate: 0.71, // assumption: on plan
@@ -319,7 +321,7 @@ const BET_INPUTS: BetInput[] = [
     platform: "paid platform", // assumption: nearest campusfest_2025 platform
     window: { startWeeksBefore: 3, endWeeksBefore: "fest" }, // deck slide 2: T-3 to fest
     addedAttendees: 3_430, // deck slide 2
-    budgetThousandInr: 49.4, // deck slide 2: Rs 49.4k
+    costInr: 49_354, // deck model, slide 2 shows rounded (Rs 49.4k)
     simulation: {
       signUpFactor: 1.0, // assumption: demo story, sign-ups on plan
       showUpRate: 0.55, // assumption: demo story, show-up well below the 72% target
@@ -341,7 +343,7 @@ const BET_INPUTS: BetInput[] = [
     platform: "campaign link analytics", // assumption: nearest campusfest_2025 platform
     window: { startWeeksBefore: 4, endWeeksBefore: "fest" }, // deck slide 2: T-4 to fest
     addedAttendees: 1_010, // deck slide 2
-    budgetThousandInr: 28.7, // deck slide 2: Rs 28.7k
+    costInr: 28_662, // deck model, slide 2 shows rounded (Rs 28.7k)
     simulation: {
       signUpFactor: 0.96, // assumption: slightly under plan
       showUpRate: 0.7, // assumption: on plan
@@ -363,7 +365,7 @@ const BET_INPUTS: BetInput[] = [
     platform: "paid platform", // assumption: nearest campusfest_2025 platform
     window: { startWeeksBefore: 5, endWeeksBefore: "fest" }, // deck slide 2: T-5 to fest
     addedAttendees: 680, // deck slide 2
-    budgetThousandInr: 45.8, // deck slide 2: Rs 45.8k
+    costInr: 45_776, // deck model, slide 2 shows rounded (Rs 45.8k)
     simulation: {
       signUpFactor: 0.9, // assumption: demo story, links under-deliver
       showUpRate: 0.66, // assumption: demo story, followers show up less
@@ -375,12 +377,6 @@ const BET_INPUTS: BetInput[] = [
   },
 ];
 
-// The deck rounds bet budgets to Rs 0.1k, and they sum to Rs 188.6k. Scale
-// them to the exact Rs 188,465 total, keeping their proportions.
-const BET_BUDGETS_INR = allocateByWeight(
-  MARKETING_BUDGET_INR,
-  BET_INPUTS.map((b) => b.budgetThousandInr),
-); // assumption: exact bet budgets in proportion to the deck's rounded figures
 
 // The deck gives the funnel for the added attendees in total; split it
 // across the bets in proportion to their added attendees.
@@ -507,7 +503,7 @@ const BETS: PlanCampaign[] = BET_INPUTS.map((b, i) => ({
   plannedAttendees: b.addedAttendees,
   plannedSignUps: BET_SIGN_UPS[i],
   plannedImpressions: BET_IMPRESSIONS[i],
-  plannedBudgetInr: BET_BUDGETS_INR[i],
+  plannedBudgetInr: b.costInr,
   spendModelled: true,
   simulation: b.simulation,
 }));

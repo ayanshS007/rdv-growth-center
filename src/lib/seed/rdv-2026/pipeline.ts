@@ -9,7 +9,9 @@
  * 4. private.apply_simulated_seed() deletes and rewrites the dataset, and its
  *    original_snapshot, in one transaction, tagged as an import so the
  *    edit-log trigger skips it.
- * 5. ANALYZE the rewritten tables, so queries right after the load plan well.
+ * 5. VACUUM (FULL, ANALYZE) each rewritten table: the rewrite leaves the old
+ *    rows as dead space (a full copy of the dataset), and queries right after
+ *    the load need fresh statistics.
  *
  * No `server-only` import: scripts and tests use this.
  */
@@ -86,13 +88,57 @@ set local statement_timeout = '15min';
 select private.apply_simulated_seed(${sqlLiteral(datasetId)}, ${sqlLiteral(runId)}, ${sqlLiteral(editedBy)}) as counts`;
 }
 
+/** The tables a seed rewrites (plus the staging table it empties). */
+export const SEEDED_TABLES = [
+  ...SOURCE_TABLES.map((s) => `public.${s.table}`),
+  "public.thresholds",
+  "public.original_snapshot",
+  "private.seed_staging",
+];
+
 /**
- * Fresh planner statistics for the rewritten tables. Without them the first
- * queries after a load can pick nested-loop plans and run for minutes.
+ * Gives back the space of the rows the rewrite replaced, and refreshes planner
+ * statistics (without them the first queries after a load can pick
+ * nested-loop plans and run for minutes). One statement per table, because
+ * VACUUM cannot run inside a transaction. It locks the table for a few seconds.
  */
-export function analyzeSql(): string {
-  const tables = [...SOURCE_TABLES.map((s) => s.table), "thresholds", "original_snapshot"];
-  return `-- seed:analyze\nanalyze ${tables.map((t) => `public.${t}`).join(", ")}`;
+export function vacuumSql(table: string): string {
+  return `-- seed:vacuum\nvacuum (full, analyze) ${table}`;
+}
+
+/** Database size and the size of every table in public and private (bytes, with indexes and TOAST). */
+export function databaseSizeSql(): string {
+  return `-- seed:sizes
+select n.nspname as schema, c.relname as table_name,
+       pg_total_relation_size(c.oid)::bigint as total_bytes,
+       pg_relation_size(c.oid)::bigint as table_bytes,
+       pg_indexes_size(c.oid)::bigint as index_bytes,
+       pg_database_size(current_database())::bigint as database_bytes
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+ where c.relkind = 'r' and n.nspname in ('public', 'private')
+ order by pg_total_relation_size(c.oid) desc, c.relname`;
+}
+
+export interface TableSize {
+  schema: string;
+  table: string;
+  totalBytes: number;
+  tableBytes: number;
+  indexBytes: number;
+}
+
+export async function readDatabaseSizes(runner: SqlRunner): Promise<{ databaseBytes: number; tables: TableSize[] }> {
+  const rows = await runner.query<Record<string, string | number>>(databaseSizeSql());
+  return {
+    databaseBytes: Number(rows[0]?.database_bytes ?? 0),
+    tables: rows.map((r) => ({
+      schema: String(r.schema),
+      table: String(r.table_name),
+      totalBytes: Number(r.total_bytes),
+      tableBytes: Number(r.table_bytes),
+      indexBytes: Number(r.index_bytes),
+    })),
+  };
 }
 
 export function campusfestTargetsSql(): string {
@@ -142,7 +188,7 @@ export interface SeedResult {
   runId: string;
   stage: { requests: number; ms: number; tables: TableTiming[] };
   apply: { ms: number; counts: Record<string, number> };
-  analyze: { ms: number };
+  vacuum: { ms: number; tables: { table: string; ms: number }[] };
 }
 
 export interface SeedOptions {
@@ -210,9 +256,14 @@ export async function seedRdv2026(runner: SqlRunner, options: SeedOptions): Prom
   const counts = (typeof applied?.counts === "string" ? JSON.parse(applied.counts) : applied?.counts) as Record<string, number>;
   const applyMs = performance.now() - applyStarted;
 
-  const analyzeStarted = performance.now();
-  await runner.query(analyzeSql());
-  const analyzeMs = performance.now() - analyzeStarted;
+  const vacuumStarted = performance.now();
+  const vacuumed: { table: string; ms: number }[] = [];
+  for (const table of SEEDED_TABLES) {
+    const t0 = performance.now();
+    await (options.applyRunner ?? runner).query(vacuumSql(table));
+    vacuumed.push({ table, ms: Math.round(performance.now() - t0) });
+  }
+  const vacuumMs = performance.now() - vacuumStarted;
 
   return {
     dataset,
@@ -220,7 +271,7 @@ export async function seedRdv2026(runner: SqlRunner, options: SeedOptions): Prom
     runId,
     stage: { requests: requests.length, ms: Math.round(stageMs), tables },
     apply: { ms: Math.round(applyMs), counts },
-    analyze: { ms: Math.round(analyzeMs) },
+    vacuum: { ms: Math.round(vacuumMs), tables: vacuumed },
   };
 }
 

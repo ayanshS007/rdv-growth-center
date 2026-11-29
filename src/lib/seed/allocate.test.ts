@@ -6,7 +6,7 @@ import { createRng, deriveSeed } from "./random";
 describe("allocateByWeight", () => {
   it("splits a total into whole parts that add up exactly", () => {
     expect(allocateByWeight(10, [1, 1, 1])).toEqual([4, 3, 3]);
-    expect(allocateByWeight(188_465, [29.7, 35.0, 49.4, 28.7, 45.8])).toEqual([29_679, 34_975, 49_365, 28_679, 45_767]);
+    expect(allocateByWeight(100, [29.7, 35.0, 49.4, 28.7, 45.8])).toEqual([16, 19, 26, 15, 24]);
     const parts = allocateByWeight(11_930, [1_720, 1_750, 3_430, 1_010, 680]);
     expect(parts.reduce((a, b) => a + b, 0)).toBe(11_930);
   });

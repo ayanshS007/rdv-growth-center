@@ -8,7 +8,7 @@ import type { Vocabulary } from "@/lib/seed/vocabulary";
 import { loadCampusfestWorkbook } from "@/test/campusfest-workbook";
 import { RDV_2026_PLAN as plan } from "@config/rdv_2026_plan";
 
-import { MAX_ROWS_PER_STATEMENT, seedRdv2026 } from "./pipeline";
+import { MAX_ROWS_PER_STATEMENT, SEEDED_TABLES, seedRdv2026 } from "./pipeline";
 
 /**
  * A SqlRunner that answers like the database (campusfest_2025 from the
@@ -31,7 +31,7 @@ function fakeRunner(tables: ParsedTable[], vocabulary: Vocabulary) {
         case "campusfest-targets":
           return [latestTargets] as T[];
         case "stage":
-        case "analyze":
+        case "vacuum":
           return [];
         case "apply":
           return [{ counts: { people: 1 } }] as T[];
@@ -73,8 +73,14 @@ describe("seedRdv2026", () => {
     const applies = sent.filter((sql) => tagOf(sql) === "apply");
     expect(applies).toHaveLength(1);
     expect(applies[0]).toContain("private.apply_simulated_seed('rdv_2026_plan', 'test-run', 'test')");
-    // The load runs after every chunk is staged, then the statistics refresh.
-    expect(sent.map(tagOf).slice(-2)).toEqual(["apply", "analyze"]);
+    // The load runs after every chunk is staged, then each rewritten table is vacuumed.
+    const tags = sent.map(tagOf);
+    const applyAt = tags.indexOf("apply");
+    expect(tags.slice(0, applyAt).every((t) => t !== "vacuum")).toBe(true);
+    expect(tags.slice(applyAt + 1).every((t) => t === "vacuum")).toBe(true);
+    expect(sent.filter((sql) => tagOf(sql) === "vacuum").map((sql) => sql.split("\n")[1])).toEqual(
+      SEEDED_TABLES.map((t) => `vacuum (full, analyze) ${t}`),
+    );
   }, 120_000);
 
   it("never puts more than 1,000 rows in one INSERT", async () => {
