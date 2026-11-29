@@ -3,25 +3,45 @@
  * check them. This module never reads or returns a value, only names, so it
  * is safe to import anywhere (instrumentation, tests, the health route).
  *
- * Server code that needs the actual values uses `requireEnv()` from `@/lib/env`.
+ * Server code that needs the actual values uses `requireEnv()` from `@/lib/env`;
+ * scripts use `readEnv(process.env, ...)`.
  */
 
 export const REQUIRED_ENV_VARS = [
   "NEXT_PUBLIC_SUPABASE_URL",
   "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
   "SUPABASE_SECRET_KEY",
-  "DATABASE_URL",
+  "SUPABASE_ACCESS_TOKEN",
+  "SUPABASE_PROJECT_REF",
   "GEMINI_API_KEY",
   "GEMINI_MODEL",
   "GEMINI_FALLBACK_MODEL",
 ] as const;
 
-export type EnvVarName = (typeof REQUIRED_ENV_VARS)[number];
-export type Env = Record<EnvVarName, string>;
+/**
+ * Variables only some paths need, so a missing one is not an error:
+ * DATABASE_URL lets scripts/db/apply.ts run over Postgres from a laptop or CI;
+ * HEALTH_TOKEN unlocks /api/health?deep=1.
+ */
+export const OPTIONAL_ENV_VARS = ["DATABASE_URL", "HEALTH_TOKEN"] as const;
+
+export type RequiredEnvVarName = (typeof REQUIRED_ENV_VARS)[number];
+export type EnvVarName = RequiredEnvVarName | (typeof OPTIONAL_ENV_VARS)[number];
+export type Env = Record<RequiredEnvVarName, string>;
 type EnvSource = Record<string, string | undefined>;
 
+/**
+ * Returns the named variables from `source`, trimmed. Throws MissingEnvError
+ * naming each one that is unset or blank. Never includes a value in an error.
+ */
+export function readEnv<const N extends EnvVarName>(source: EnvSource, ...names: N[]): Record<N, string> {
+  const missing = names.filter((name) => !source[name]?.trim());
+  if (missing.length > 0) throw new MissingEnvError(missing);
+  return Object.fromEntries(names.map((name) => [name, source[name]!.trim()])) as Record<N, string>;
+}
+
 /** Returns the required variables that are unset or blank, in declaration order. */
-export function findMissingEnvVars(source: EnvSource): EnvVarName[] {
+export function findMissingEnvVars(source: EnvSource): RequiredEnvVarName[] {
   return REQUIRED_ENV_VARS.filter((name) => !source[name]?.trim());
 }
 
@@ -72,6 +92,17 @@ export function findEnvFormatWarnings(source: EnvSource): string[] {
   }
   if (has("DATABASE_URL") && !startsWith("DATABASE_URL", ["postgres://", "postgresql://"])) {
     warnings.push("DATABASE_URL should start with postgresql:// (use the session pooler string)");
+  }
+  if (has("SUPABASE_PROJECT_REF") && has("NEXT_PUBLIC_SUPABASE_URL")) {
+    let urlRef: string | undefined;
+    try {
+      urlRef = new URL(source.NEXT_PUBLIC_SUPABASE_URL!.trim()).hostname.split(".")[0];
+    } catch {
+      urlRef = undefined;
+    }
+    if (urlRef && urlRef !== source.SUPABASE_PROJECT_REF!.trim()) {
+      warnings.push("SUPABASE_PROJECT_REF does not match the project in NEXT_PUBLIC_SUPABASE_URL");
+    }
   }
   if (
     has("GEMINI_MODEL") &&

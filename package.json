@@ -9,7 +9,11 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:apply": "tsx --env-file-if-exists=.env.local scripts/db/apply.ts",
+    "db:import": "tsx --env-file-if-exists=.env.local scripts/import_xlsx.ts",
+    "db:check-counts": "tsx --env-file-if-exists=.env.local scripts/check_counts.ts",
+    "docs:data-dictionary": "tsx scripts/gen_data_dictionary.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -35,7 +39,9 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "read-excel-file": "^9.3.20",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5.1.2"
   }

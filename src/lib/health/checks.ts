@@ -1,6 +1,6 @@
 import "server-only";
 
-import { withPostgres } from "@/lib/db/postgres";
+import { SqlRunnerError, createManagementApiRunner } from "@/lib/db/sql-runner";
 import { requireEnv } from "@/lib/env";
 import { findEnvFormatWarnings, findMissingEnvVars } from "@/lib/env-schema";
 import { GeminiProvider, listGeminiModels } from "@/lib/llm/gemini";
@@ -25,6 +25,8 @@ export interface CheckResult {
 
 export interface HealthReport {
   status: CheckStatus;
+  /** "basic" makes at most one Gemini call; "deep" runs the full model probe. */
+  mode: "basic" | "deep";
   checkedAt: string;
   env: { status: CheckStatus; missing: string[]; warnings: string[] };
   checks: { database: CheckResult; supabase: CheckResult; gemini: CheckResult };
@@ -75,48 +77,41 @@ async function timed(
   }
 }
 
-/** (a) A plain `select 1` through DATABASE_URL (the session pooler). */
+/**
+ * (a) `select 1` through the Supabase Management API
+ * (POST https://api.supabase.com/v1/projects/{ref}/database/query), which
+ * needs only HTTPS. A 401/403 names the exact endpoint.
+ */
 function checkDatabase(): Promise<CheckResult> {
   return timed(async () => {
-    const url = new URL(requireEnv("DATABASE_URL").DATABASE_URL);
-    const host = `${url.hostname}:${url.port || "5432"}`;
-    let row;
+    const env = requireEnv("SUPABASE_ACCESS_TOKEN", "SUPABASE_PROJECT_REF");
+    const runner = createManagementApiRunner({
+      accessToken: env.SUPABASE_ACCESS_TOKEN,
+      projectRef: env.SUPABASE_PROJECT_REF,
+      timeoutMs: 20_000,
+      retries: 1,
+    });
+    let rows;
     try {
-      row = await withPostgres(async (client) => {
-        const result = await client.query<{ ok: number; database: string; server_version: string }>(
-          "select 1 as ok, current_database() as database, current_setting('server_version') as server_version",
-        );
-        return result.rows[0];
-      });
+      rows = await runner.query<{ ok: number }>("select 1 as ok");
     } catch (err) {
-      const code = (err as { code?: string }).code;
-      const network = code && ["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EHOSTUNREACH"].includes(code);
       throw new CheckFailure(describeError(err), {
-        detail: { host },
-        hint: network
-          ? "The database host could not be reached. Check that DATABASE_URL is the session pooler string, " +
-            "and that this network allows outbound Postgres connections (some sandboxes and proxies only allow HTTPS)."
-          : undefined,
+        hint:
+          err instanceof SqlRunnerError && err.authFailure
+            ? "The Management API rejected SUPABASE_ACCESS_TOKEN. It needs the Database read-write permission for this project."
+            : undefined,
       });
     }
-    if (row?.ok !== 1) throw new Error(`select 1 returned ${JSON.stringify(row?.ok)}`);
-    return {
-      detail: {
-        query: "select 1",
-        result: row.ok,
-        database: row.database,
-        serverVersion: row.server_version,
-        host,
-      },
-    };
+    if (rows[0]?.ok !== 1) throw new Error(`select 1 returned ${JSON.stringify(rows)}`);
+    return { detail: { query: "select 1", result: rows[0].ok, via: runner.target } };
   });
 }
 
 /**
  * (b) The Supabase API answers with SUPABASE_SECRET_KEY. The auth admin API
  * accepts only an elevated key, so success proves the key is a working
- * secret key. The REST probe confirms PostgREST, the app's data path, also
- * accepts it. Before any migration, "table not found" is the expected answer.
+ * secret key. The REST probe reads the datasets table through PostgREST, the
+ * app's data path.
  */
 function checkSupabase(): Promise<CheckResult> {
   return timed(async () => {
@@ -129,24 +124,23 @@ function checkSupabase(): Promise<CheckResult> {
       });
     }
 
-    const probeTable = "__health_probe__";
-    const { error: restError, status: restStatus } = await supabase
-      .from(probeTable)
-      .select("*")
-      .limit(1);
-    const tableMissing = restError?.code === "PGRST205" || restError?.code === "42P01";
-    if (restError && !tableMissing) {
+    const { count, error: restError, status: restStatus } = await supabase
+      .from("datasets")
+      .select("*", { count: "exact", head: true });
+    if (restError) {
       throw new CheckFailure(`REST API: ${restError.message}`, {
         code: restError.code || `HTTP ${restStatus}`,
+        hint:
+          restError.code === "PGRST205"
+            ? "The datasets table is missing: apply the migrations (npm run db:apply)."
+            : undefined,
       });
     }
 
     return {
       detail: {
         authAdminApi: "OK: secret key accepted",
-        restApi: tableMissing
-          ? `OK: PostgREST reachable, key accepted (probe table "${probeTable}" does not exist, as expected)`
-          : "OK: PostgREST reachable, key accepted",
+        restApi: `OK: PostgREST reachable, key accepted (${count} datasets registered)`,
       },
     };
   });
@@ -231,13 +225,36 @@ async function testReliability(
 }
 
 /**
- * (c) Lists the models the key can see, then tests every Flash and Flash-Lite
- * candidate in parallel with RELIABILITY_CALLS forced function calls in a
- * row. Recommends the newest reliable Flash model for GEMINI_MODEL and the
- * next reliable one for GEMINI_FALLBACK_MODEL, and checks the configured
- * values against them.
+ * (c, default) Exactly one Gemini call: a forced function call to
+ * GEMINI_MODEL, with no retry or fallback, so it reports the model itself.
  */
-function checkGemini(): Promise<CheckResult> {
+function checkGeminiBasic(): Promise<CheckResult> {
+  return timed(async () => {
+    const env = requireEnv("GEMINI_API_KEY", "GEMINI_MODEL");
+    const call = await testCall(env.GEMINI_API_KEY, env.GEMINI_MODEL);
+    const detail = { model: env.GEMINI_MODEL, geminiCalls: 1, testCall: call };
+    if (!call.ok) {
+      throw new CheckFailure(`GEMINI_MODEL=${env.GEMINI_MODEL} failed its test call: ${call.error}`, {
+        detail,
+        hint:
+          call.hint ??
+          "If Google says the model is busy (503) or the call timed out, it is usually temporary. " +
+            "/api/health?deep=1 (with the x-health-token header) tests every Flash model and recommends GEMINI_MODEL and GEMINI_FALLBACK_MODEL.",
+      });
+    }
+    return { detail };
+  });
+}
+
+/**
+ * (c, deep) Lists the models the key can see, then tests every Flash and
+ * Flash-Lite candidate in parallel with RELIABILITY_CALLS forced function
+ * calls in a row. Recommends the newest reliable Flash model for GEMINI_MODEL
+ * and the next reliable one for GEMINI_FALLBACK_MODEL, and checks the
+ * configured values against them. Runs only for /api/health?deep=1 with a
+ * valid x-health-token header.
+ */
+function checkGeminiDeep(): Promise<CheckResult> {
   return timed(async () => {
     const { GEMINI_API_KEY: apiKey } = requireEnv("GEMINI_API_KEY");
     const models = await listGeminiModels(apiKey);
@@ -312,7 +329,7 @@ function checkGemini(): Promise<CheckResult> {
       ].filter(Boolean);
       const reliableNow = reliability.filter((r) => r.reliable).map((r) => r.model);
       const hint = !recommended.primary
-        ? "No Flash model is reliable right now (Google returned 503 or timed out). " +
+        ? "No Flash model is reliable right now (see each model's last error under reliability: busy, quota or timeout). " +
           (reliableNow.length
             ? `Reliable right now: ${reliableNow.join(", ")}. `
             : "No candidate is reliable right now. ") +
@@ -331,20 +348,21 @@ function formatModelTable(models: GeminiModelSummary[]): string {
   return [`[health] Gemini models available to this key (${models.length}):`, ...rows].join("\n");
 }
 
-export async function runHealthChecks(): Promise<HealthReport> {
+export async function runHealthChecks({ deep = false }: { deep?: boolean } = {}): Promise<HealthReport> {
   const missing = findMissingEnvVars(process.env);
   const warnings = findEnvFormatWarnings(process.env);
 
   const [database, supabase, gemini] = await Promise.all([
     checkDatabase(),
     checkSupabase(),
-    checkGemini(),
+    deep ? checkGeminiDeep() : checkGeminiBasic(),
   ]);
 
   const allOk = missing.length === 0 && [database, supabase, gemini].every((c) => c.status === "OK");
 
   return {
     status: allOk ? "OK" : "FAIL",
+    mode: deep ? "deep" : "basic",
     checkedAt: new Date().toISOString(),
     env: { status: missing.length === 0 ? "OK" : "FAIL", missing, warnings },
     checks: { database, supabase, gemini },
