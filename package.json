@@ -13,6 +13,7 @@
     "db:apply": "tsx --env-file-if-exists=.env.local scripts/db/apply.ts",
     "db:import": "tsx --env-file-if-exists=.env.local scripts/import_xlsx.ts",
     "db:check-counts": "tsx --env-file-if-exists=.env.local scripts/check_counts.ts",
+    "db:seed-rdv": "tsx --env-file-if-exists=.env.local scripts/seed_rdv_2026.ts",
     "docs:data-dictionary": "tsx scripts/gen_data_dictionary.ts"
   },
   "dependencies": {
