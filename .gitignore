@@ -1,0 +1,10 @@
+# Environment files (keys never get committed)
+.env*
+# ...except the template, which CLAUDE.md says to commit
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Next.js build output
+.next/
