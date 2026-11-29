@@ -8,3 +8,20 @@ node_modules/
 
 # Next.js build output
 .next/
+/out/
+/build
+
+# Testing
+/coverage
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Vercel
+.vercel
+
+# Misc
+.DS_Store
+*.pem
+npm-debug.log*
