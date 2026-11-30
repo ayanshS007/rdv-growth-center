@@ -103,7 +103,7 @@ async function main() {
     "| `action_items` | Follow-ups from a review or decision, optionally under a task. |",
     "| `thresholds` | Per-campaign decision rules: metric, direction, scale_at, change_at, stop_at, check_date. Assumptions, not sourced facts. |",
     "| `edit_log` | Every edit: table, row_id, field, old and new value, when and by whom. Written by a trigger. |",
-    "| `original_snapshot` | The imported (or seeded) rows, untouched, for resets. |",
+    "| `original_snapshot` | The imported campusfest_2025 rows, untouched, for `reset_dataset('campusfest_2025')`. Simulated datasets keep no rows here. |",
     "| `schema_migrations` | Migrations applied by `scripts/db/apply.ts`. |",
     "| `private.seed_staging` | Chunks (at most 1,000 rows) of a simulated dataset waiting for `private.apply_simulated_seed()`; empty after a seed. |",
     "",
@@ -119,9 +119,11 @@ async function main() {
     "- **Campaigns.** Five bets (`RDV-B1`…`RDV-B5`) and three always-on channels (`RDV-AO1`…`RDV-AO3`). The",
     "  always-on channels' spend is existing RDV spend that is not modelled: it is recorded as 0, and their cost per",
     "  attendee is \"not modelled\", never 0. Owners are four roles, not people.",
-    "- **Loading.** The seed deletes and rewrites the dataset and its `original_snapshot` in one transaction, tagged as",
-    "  an import (not logged in `edit_log`); `reset_dataset('rdv_2026_plan')` restores the seeded values. Re-running",
-    "  it with the same config gives identical content.",
+    "- **Loading.** The seed first deletes the dataset's large tables and vacuums them (the dataset is briefly",
+    "  empty), then stages the new rows and loads the whole dataset in one transaction, tagged as an import (not",
+    "  logged in `edit_log`). Re-running it with the same config gives identical content, so the dataset keeps no",
+    "  `original_snapshot`: re-running the seed is its reset (script-only; `reset_dataset('rdv_2026_plan')` refuses",
+    "  and says so).",
     "",
   );
 
