@@ -7,14 +7,17 @@
  *   in one transaction (private.apply_simulated_seed), tagged as an import so
  *   the edit-log trigger skips it. campusfest_2025 is never written.
  * - At most 1,000 rows per INSERT. Prints rows and timing per table.
+ * - Then VACUUM (FULL, ANALYZE) each rewritten table, so a re-seed gives back
+ *   the space of the rows it replaced, and reports the database size.
  * - Then verifies: database outcomes = generated outcomes, the per-campaign
  *   table, each demo story, the content hash, and that campusfest_2025 and
- *   the edit log did not change.
+ *   the edit log did not change, and that the database is within its size budget.
  *
  * Usage:
  *   npm run db:seed-rdv                      # seed and verify
  *   npm run db:seed-rdv -- --dry-run         # generate and report only, write nothing
  *   npm run db:seed-rdv -- --markdown        # also print the per-campaign table as Markdown
+ *   npm run db:seed-rdv -- --sizes           # only report the database and table sizes
  *   npm run db:seed-rdv -- --via=postgres    # over DATABASE_URL (laptop or CI)
  *
  * In a Claude Code cloud session, prefix with NODE_USE_ENV_PROXY=1.
@@ -28,6 +31,7 @@ import {
   VOCABULARY_DATASET_ID,
   generateFromDatabase,
   generatedOutcomes,
+  readDatabaseSizes,
   seedRdv2026,
   spendNotModelled,
 } from "@/lib/seed/rdv-2026/pipeline";
@@ -38,6 +42,9 @@ import { createRunnerFromEnv, exitWithError, parseViaFlag } from "./lib/runner";
 
 const EDITED_BY = "scripts/seed_rdv_2026.ts";
 const APPLY_TIMEOUT_MS = 15 * 60_000;
+/** Size budget for the whole database (the Supabase project limit is higher; this leaves headroom for a re-seed). */
+const DATABASE_SIZE_BUDGET_MB = 250;
+const MB = 1024 * 1024;
 
 async function databaseHash(runner: SqlRunner, datasetId: string): Promise<DatabaseHash> {
   const [row] = await runner.query<{ content_hash: string; tables: unknown }>(databaseHashSql(datasetId));
@@ -47,6 +54,23 @@ async function databaseHash(runner: SqlRunner, datasetId: string): Promise<Datab
 async function editLogCount(runner: SqlRunner): Promise<number> {
   const [row] = await runner.query<{ n: number }>("select count(*)::int as n from public.edit_log");
   return Number(row.n);
+}
+
+/** Prints the database size and every table's size; returns the total in MB. */
+async function printSizes(runner: SqlRunner): Promise<number> {
+  const { databaseBytes, tables } = await readDatabaseSizes(runner);
+  const mb = (bytes: number) => (bytes / MB).toFixed(1);
+  console.log(`\nDatabase size: ${mb(databaseBytes)} MB (budget ${DATABASE_SIZE_BUDGET_MB} MB)`);
+  console.log(`  ${"table".padEnd(36)} ${"total MB".padStart(9)} ${"table MB".padStart(9)} ${"index MB".padStart(9)}`);
+  for (const t of tables) {
+    console.log(
+      `  ${`${t.schema}.${t.table}`.padEnd(36)} ${mb(t.totalBytes).padStart(9)} ${mb(t.tableBytes).padStart(9)} ${mb(t.indexBytes).padStart(9)}`,
+    );
+  }
+  const listed = tables.reduce((n, t) => n + t.totalBytes, 0);
+  console.log(`  ${"(all tables above)".padEnd(36)} ${mb(listed).padStart(9)}`);
+  console.log(`  ${"(system catalogs, other schemas)".padEnd(36)} ${mb(databaseBytes - listed).padStart(9)}`);
+  return databaseBytes / MB;
 }
 
 function printReport(outcomes: ReturnType<typeof generatedOutcomes>, markdown: boolean): boolean {
@@ -64,6 +88,7 @@ function printReport(outcomes: ReturnType<typeof generatedOutcomes>, markdown: b
 async function main() {
   const argv = process.argv.slice(2);
   const dryRun = argv.includes("--dry-run");
+  const sizesOnly = argv.includes("--sizes");
   const markdown = argv.includes("--markdown");
   const via = parseViaFlag(argv);
   const runner = await createRunnerFromEnv(via);
@@ -73,6 +98,10 @@ async function main() {
   console.log(`Enum values and name pools come from ${VOCABULARY_DATASET_ID} (read only).\n`);
 
   try {
+    if (sizesOnly) {
+      const total = await printSizes(runner);
+      process.exit(total <= DATABASE_SIZE_BUDGET_MB ? 0 : 1);
+    }
     if (dryRun) {
       const { dataset, contentHash } = await generateFromDatabase(runner, RDV_2026_PLAN);
       for (const { table, rows } of dataset.tables) console.log(`  ${table.padEnd(22)} ${String(rows.length).padStart(7)} rows`);
@@ -99,9 +128,7 @@ async function main() {
       console.log(`  ${t.table.padEnd(22)} ${String(t.rows).padStart(7)} ${String(t.chunks).padStart(7)} ${String(t.ms).padStart(7)}`);
     }
 
-    console.log(
-      `\nLoaded in one transaction (delete + rewrite + snapshot): ${result.apply.ms} ms; analyze: ${result.analyze.ms} ms`,
-    );
+    console.log(`\nLoaded in one transaction (delete + rewrite + snapshot): ${result.apply.ms} ms`);
     const problems: string[] = [];
     const expected: Record<string, number> = Object.fromEntries(result.dataset.tables.map((t) => [t.table, t.rows.length]));
     expected.thresholds = result.dataset.thresholds.length;
@@ -111,6 +138,9 @@ async function main() {
       console.log(`  ${table.padEnd(22)} ${String(got).padStart(7)} rows${got === want ? "" : `  (expected ${want})`}`);
       if (got !== want) problems.push(`${table}: loaded ${got} rows, generated ${want}`);
     }
+
+    console.log(`\nVacuumed (full, analyze): ${result.vacuum.ms} ms`);
+    for (const v of result.vacuum.tables) console.log(`  ${v.table.padEnd(30)} ${String(v.ms).padStart(7)} ms`);
 
     // Verify -------------------------------------------------------------------------------
     console.log("\nVerifying");
@@ -142,6 +172,11 @@ async function main() {
     console.log(`Database content hash   ${rdvHash.contentHash}  (equal on every run of the same config)`);
 
     if (!printReport(dbOutcomes, markdown)) problems.push("a demo story did not show up");
+
+    const totalMb = await printSizes(runner);
+    if (totalMb > DATABASE_SIZE_BUDGET_MB) {
+      problems.push(`the database is ${totalMb.toFixed(1)} MB, over the ${DATABASE_SIZE_BUDGET_MB} MB budget: trim interactions first`);
+    }
 
     if (problems.length) {
       console.error(`\n${problems.length} problem(s):\n  ${problems.join("\n  ")}`);

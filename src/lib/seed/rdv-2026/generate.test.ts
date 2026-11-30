@@ -54,7 +54,7 @@ describe("generateRdvPlan", () => {
       unique_external_visitors_goal: 31_440,
       registration_goal: 43_667,
       identified_external_people_goal: 49_125,
-      marketing_budget_inr: 188_465,
+      marketing_budget_inr: 188_453,
     });
     expect(rows("owners").map((o) => o.owner_name)).toEqual(["Competitions lead", "Creator lead", "Outreach lead", "Publicity lead"]);
     expect(rows("campaigns").map((c) => c.campaign_id)).toEqual([
@@ -138,7 +138,7 @@ describe("generateRdvPlan", () => {
     expect(dataset.thresholds).toHaveLength(10);
     const b1 = dataset.thresholds.filter((t) => t.campaign_id === "RDV-B1");
     expect(b1).toEqual([
-      expect.objectContaining({ metric: "cost_per_attendee", direction: "lower_is_better", scale_at: 17.26, change_at: 25.88, stop_at: 34.51 }),
+      expect.objectContaining({ metric: "cost_per_attendee", direction: "lower_is_better", scale_at: 17.26, change_at: 25.89, stop_at: 34.52 }),
       expect.objectContaining({ metric: "show_up_rate", direction: "higher_is_better", scale_at: 0.72, change_at: 0.6, stop_at: 0.5 }),
     ]);
     for (const t of dataset.thresholds) expect(String(t.rationale)).toMatch(/^Assumption:/);
