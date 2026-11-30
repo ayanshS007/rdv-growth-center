@@ -59,6 +59,16 @@ export function validateDataset(dataset: GeneratedDataset, plan: RdvPlan, vocabu
   for (const t of dataset.thresholds) {
     if (!keySet("campaigns", "campaign_id").has(t.campaign_id)) problems.push(`thresholds: unknown campaign ${t.campaign_id}`);
   }
+  const planned = new Set(dataset.campaignPlans.map((p) => p.campaign_id));
+  for (const id of keySet("campaigns", "campaign_id")) {
+    if (!planned.has(id)) problems.push(`campaign_plans: no plan for campaign ${id}`);
+  }
+  for (const p of dataset.campaignPlans) {
+    if (!keySet("campaigns", "campaign_id").has(p.campaign_id)) problems.push(`campaign_plans: unknown campaign ${p.campaign_id}`);
+    if (p.spend_modelled === false && p.planned_spend_inr !== null) {
+      problems.push(`campaign_plans: ${p.campaign_id} has planned spend but spend is not modelled`);
+    }
+  }
 
   // Every timestamp and date inside the history window.
   const from = Date.parse(`${plan.event.historyStart}T00:00:00+05:30`);

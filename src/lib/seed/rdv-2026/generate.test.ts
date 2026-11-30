@@ -144,11 +144,21 @@ describe("generateRdvPlan", () => {
     for (const t of dataset.thresholds) expect(String(t.rationale)).toMatch(/^Assumption:/);
   });
 
+  it("writes one campaign plan per campaign; always-on spend is not modelled (null, never 0)", () => {
+    expect(dataset.campaignPlans.map((p) => p.campaign_id).sort()).toEqual(plan.campaigns.map((c) => c.id).sort());
+    for (const p of dataset.campaignPlans) {
+      const c = plan.campaigns.find((x) => x.id === p.campaign_id)!;
+      expect(p).toMatchObject({ kind: c.kind, planned_attendees: c.plannedAttendees, spend_modelled: c.spendModelled });
+      expect(p.planned_spend_inr).toBe(c.spendModelled ? c.plannedBudgetInr : null);
+      expect(String(p.basis)).toMatch(/Assumption/);
+    }
+  });
+
   it("stages at most 1,000 rows per INSERT, in requests under the size limit", () => {
     const chunks = buildStageChunks(dataset, "test-run");
     expect(Math.max(...chunks.map((c) => c.rowCount))).toBeLessThanOrEqual(MAX_ROWS_PER_STATEMENT);
     expect(chunks.reduce((n, c) => n + c.rowCount, 0)).toBe(
-      dataset.tables.reduce((n, t) => n + t.rows.length, 0) + dataset.thresholds.length,
+      dataset.tables.reduce((n, t) => n + t.rows.length, 0) + dataset.thresholds.length + dataset.campaignPlans.length,
     );
     for (const request of packRequests(chunks)) {
       expect(request.reduce((n, c) => n + Buffer.byteLength(c.sql) + 1, 0)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);

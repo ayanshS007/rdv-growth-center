@@ -109,9 +109,10 @@ describe("seedRdv2026", () => {
     expect(clear).toContain("private.clear_simulated_dataset('rdv_2026_plan', array[");
   }, 120_000);
 
-  it("analyzes every source table once after the load", () => {
+  it("analyzes every table the load writes once after it", () => {
     expect([...COMPACTED_AFTER_LOAD, ...ANALYZED_AFTER_LOAD].filter((t) => t.startsWith("public.")).sort()).toEqual(
       [
+        "public.campaign_plans",
         "public.campaigns",
         "public.checkins",
         "public.daily_marketing",

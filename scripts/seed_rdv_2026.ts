@@ -154,6 +154,7 @@ async function main() {
       const { dataset, contentHash } = await generateFromDatabase(runner, RDV_2026_PLAN);
       for (const { table, rows } of dataset.tables) console.log(`  ${table.padEnd(22)} ${String(rows.length).padStart(7)} rows`);
       console.log(`  ${"thresholds".padEnd(22)} ${String(dataset.thresholds.length).padStart(7)} rows`);
+      console.log(`  ${"campaign_plans".padEnd(22)} ${String(dataset.campaignPlans.length).padStart(7)} rows`);
       console.log(`\nContent hash ${contentHash}\nDry run: nothing written.`);
       const ok = printReport(generatedOutcomes(dataset, RDV_2026_PLAN), markdown);
       process.exit(ok ? 0 : 1);
@@ -194,6 +195,7 @@ async function main() {
     const problems: string[] = [];
     const expected: Record<string, number> = Object.fromEntries(result.dataset.tables.map((t) => [t.table, t.rows.length]));
     expected.thresholds = result.dataset.thresholds.length;
+    expected.campaign_plans = result.dataset.campaignPlans.length;
     for (const [table, want] of Object.entries(expected)) {
       const got = result.apply.counts[table];
       console.log(`  ${table.padEnd(22)} ${String(got).padStart(7)} rows${got === want ? "" : `  (expected ${want})`}`);

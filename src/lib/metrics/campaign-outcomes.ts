@@ -12,7 +12,10 @@ import { sqlLiteral } from "@/lib/db/sql-runner";
  *   (by registered_at, then registration_id) records that campaign as its
  *   acquisition source. Attendees are attributed the same way; attendees with
  *   no registration (walk-ins) are unattributed.
- * - Show-up rate: attendees / registrants of the campaign.
+ * - Attendees per registrant: attendees / registrants of the campaign. This is
+ *   the deck's "show-up rate" (check-ins per sign-up), which the seed's demo
+ *   stories are written in. The metrics layer's show_up_rate is a different
+ *   ratio, attended / confirmed (src/lib/metrics/engine.ts).
  * - Spend: net marketing_spend_inr of the campaign (credits are negative).
  * - Cost per attendee: spend / attendees, or "not modelled" when the campaign's
  *   spend is not modelled (never 0), or "no attendees".
@@ -37,8 +40,8 @@ export interface CampaignCounts {
 }
 
 export interface CampaignOutcome extends CampaignCounts {
-  /** attendees / registrants; null with no registrants. */
-  showUpRate: number | null;
+  /** attendees / registrants (the deck's show-up rate); null with no registrants. Not the metrics layer's show_up_rate (attended / confirmed). */
+  attendeesPerRegistrant: number | null;
   costPerAttendee: CostPerAttendee;
 }
 
@@ -83,7 +86,7 @@ export function outcomesFromCounts(
       : c.attendees === 0
         ? { status: "no_attendees", value: null }
         : { status: "ok", value: c.spendInr / c.attendees };
-    return { ...c, showUpRate: c.registrants === 0 ? null : c.attendees / c.registrants, costPerAttendee };
+    return { ...c, attendeesPerRegistrant: c.registrants === 0 ? null : c.attendees / c.registrants, costPerAttendee };
   });
   return { campaigns, ...totals };
 }

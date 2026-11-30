@@ -82,7 +82,7 @@ export function checkDemoStories(plan: RdvPlan, outcomes: DatasetOutcomes): Stor
       case "show_up_gap": {
         const r = row(story.campaignId);
         const signUpGap = (r.outcome.registrants - r.plannedSignUps) / r.plannedSignUps;
-        const showUp = r.outcome.showUpRate ?? 0;
+        const showUp = r.outcome.attendeesPerRegistrant ?? 0;
         const pass =
           Math.abs(signUpGap) <= story.signUpsWithinShareOfPlan &&
           showUp >= story.showUpRange[0] &&
@@ -92,7 +92,7 @@ export function checkDemoStories(plan: RdvPlan, outcomes: DatasetOutcomes): Stor
           pass,
           detail:
             `sign-ups ${formatCount(r.outcome.registrants)} vs plan ${formatCount(r.plannedSignUps)} (${formatSignedPercent(signUpGap)}); ` +
-            `show-up ${formatPercent(showUp)} vs ${formatPercent(story.targetShowUpRate)} target`,
+            `attended per sign-up (the deck's show-up) ${formatPercent(showUp)} vs ${formatPercent(story.targetShowUpRate)} target`,
         };
       }
       case "cost_outlier": {
@@ -163,7 +163,7 @@ const header = (report: PlanReport) => [
   "Simulated spend",
   "Planned cost/attendee",
   "Simulated cost/attendee",
-  `Show-up (target ${formatPercent(report.showUpTarget)})`,
+  `Attended per sign-up (deck show-up, target ${formatPercent(report.showUpTarget)})`,
 ];
 
 function reportCells(report: PlanReport): string[][] {
@@ -176,7 +176,7 @@ function reportCells(report: PlanReport): string[][] {
     r.campaign.spendModelled ? formatInr(r.outcome.spendInr, 0) : "not modelled",
     r.plannedCostPerAttendee === null ? "not modelled" : formatInr(r.plannedCostPerAttendee),
     formatCostPerAttendee(r.outcome.costPerAttendee),
-    r.outcome.showUpRate === null ? "n/a" : formatPercent(r.outcome.showUpRate),
+    r.outcome.attendeesPerRegistrant === null ? "n/a" : formatPercent(r.outcome.attendeesPerRegistrant),
   ]);
   const totalVsPlan = (report.simulatedTotal - report.plannedTotal) / report.plannedTotal;
   lines.push([

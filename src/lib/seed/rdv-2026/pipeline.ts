@@ -44,7 +44,11 @@ export interface StageChunk {
 
 /** One INSERT per chunk of at most MAX_ROWS_PER_STATEMENT rows. Idempotent per (run, table, chunk). */
 export function buildStageChunks(dataset: GeneratedDataset, runId: string): StageChunk[] {
-  const all = [...dataset.tables, { table: "thresholds", rows: dataset.thresholds }];
+  const all = [
+    ...dataset.tables,
+    { table: "thresholds", rows: dataset.thresholds },
+    { table: "campaign_plans", rows: dataset.campaignPlans },
+  ];
   const chunks: StageChunk[] = [];
   for (const { table, rows } of all) {
     for (let i = 0, chunkNo = 0; i < rows.length; i += MAX_ROWS_PER_STATEMENT, chunkNo++) {
@@ -121,6 +125,7 @@ export const COMPACTED_AFTER_LOAD = [
   "public.owners",
   "public.campaigns",
   "public.thresholds",
+  "public.campaign_plans",
   "private.seed_staging",
 ];
 
