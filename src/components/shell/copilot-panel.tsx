@@ -11,6 +11,13 @@ import { cn } from "@/lib/utils";
 
 interface Source { tool: string; metric?: string; dataset_id: string; from?: string; to?: string; campaign_id?: string | null }
 interface Proposal { title: string; description?: string; campaign_id?: string; owner_id?: string; priority?: string; due_date?: string; source_insight: string }
+const SUGGESTIONS = [
+  "Are we on track for the attendee target?",
+  "Which campaign should we stop, and why?",
+  "Where is the funnel bottleneck?",
+  "What drove registrations this week?",
+];
+
 interface ChatMessage { role: "user" | "assistant"; text: string; sources?: Source[]; proposals?: Proposal[]; notice?: string | null; error?: boolean }
 
 function ProposalCard({ p }: { p: Proposal }) {
@@ -52,8 +59,8 @@ export function CopilotPanel() {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const send = async () => {
-    const text = draft.trim();
+  const send = async (preset?: string) => {
+    const text = (preset ?? draft).trim();
     if (!text || busy) return;
     const history = messages.filter((m) => !m.error).map((m) => ({ role: m.role, text: m.text }));
     setMessages((ms) => [...ms, { role: "user", text }]);
@@ -90,8 +97,8 @@ export function CopilotPanel() {
           "lg:static lg:z-auto lg:w-80 lg:shrink-0 lg:shadow-none xl:w-96",
         )}
       >
-        <div className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
-          <Sparkles className="size-4" aria-hidden />
+        <div className="flex h-16 shrink-0 items-center gap-2 border-b bg-navy px-4 text-white">
+          <Sparkles className="size-4 text-lime" aria-hidden />
           <h2 className="text-sm font-semibold">Copilot</h2>
           <Button
             variant="ghost"
@@ -104,6 +111,19 @@ export function CopilotPanel() {
           </Button>
         </div>
 
+        <div className="flex shrink-0 flex-wrap gap-1.5 border-b p-3">
+          {SUGGESTIONS.map((q) => (
+            <button
+              key={q}
+              type="button"
+              disabled={busy}
+              onClick={() => void send(q)}
+              className="rounded-full border border-primary/30 bg-secondary px-2.5 py-1 text-left text-[11px] font-medium text-secondary-foreground hover:bg-lime disabled:opacity-50"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 text-sm">
           {messages.length === 0 && (
             <p className="text-muted-foreground">

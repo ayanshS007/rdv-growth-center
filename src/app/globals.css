@@ -41,6 +41,12 @@
   --color-card: var(--card);
   --color-simulated: var(--simulated);
   --color-simulated-foreground: var(--simulated-foreground);
+  --color-navy: var(--navy);
+  --color-lime: var(--lime);
+  --color-status-scale: var(--status-scale);
+  --color-status-change: var(--status-change);
+  --color-status-stop: var(--status-stop);
+  --color-status-watch: var(--status-watch);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -51,41 +57,48 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  /* "Simulated" badge: amber, so simulated data never reads as sourced */
-  --simulated: oklch(0.769 0.188 70.08);
-  --simulated-foreground: oklch(0.473 0.137 46.2);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --background: #FBFAF6;
+  --foreground: #141A3D;
+  --card: #FFFFFF;
+  --card-foreground: #141A3D;
+  --popover: #FFFFFF;
+  --popover-foreground: #141A3D;
+  --primary: #3651D4;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EEF1FB;
+  --secondary-foreground: #1F2A7A;
+  --muted: #F2F3F7;
+  --muted-foreground: #5B6280;
+  --accent: #EEF1FB;
+  --accent-foreground: #1F2A7A;
+  --destructive: #C8372D;
+  --border: #D5DAE6;
+  --input: #D5DAE6;
+  --ring: #3651D4;
+  --chart-1: #3651D4;
+  --chart-2: #1F2A7A;
+  --chart-3: #E3EE7C;
+  --chart-4: #2E7D4F;
+  --chart-5: #B7791F;
+  --radius: 0.75rem;
+  /* Deck palette */
+  --navy: #1F2A7A;
+  --lime: #E3EE7C;
+  --status-scale: #2E7D4F;
+  --status-change: #B7791F;
+  --status-stop: #C8372D;
+  --status-watch: #6B7280;
+  /* "Simulated" badge: lime, so simulated data never reads as sourced */
+  --simulated: #E3EE7C;
+  --simulated-foreground: #1F2A7A;
+  --sidebar: #1F2A7A;
+  --sidebar-foreground: #E6E9F7;
+  --sidebar-primary: #E3EE7C;
+  --sidebar-primary-foreground: #1F2A7A;
+  --sidebar-accent: #E3EE7C;
+  --sidebar-accent-foreground: #1F2A7A;
+  --sidebar-border: #2E3A8F;
+  --sidebar-ring: #E3EE7C;
 }
 
 .dark {
@@ -130,6 +143,9 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+  [data-slot="card"] {
+    box-shadow: 0 1px 2px rgb(31 42 122 / 0.04), 0 4px 16px rgb(31 42 122 / 0.05);
   }
   html {
     @apply font-sans;

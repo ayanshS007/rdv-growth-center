@@ -13,12 +13,14 @@ export const metadata: Metadata = { title: "Manage" };
 const input = "h-8 rounded-md border bg-background px-2 text-xs";
 const STATUS_LABEL: Record<string, string> = { todo: "To do", doing: "Doing", blocked: "Blocked", done: "Done" };
 
-export default function ManagePage() {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+export default function ManagePage({ searchParams }: { searchParams: SearchParams }) {
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-6 p-4 sm:p-6">
       <PageHeader href="/manage" />
       <Suspense fallback={<Skeleton className="h-96 w-full" />}>
-        <ManageContent />
+        <ManageContent searchParams={searchParams} />
       </Suspense>
     </div>
   );
@@ -26,10 +28,10 @@ export default function ManagePage() {
 
 type Lists = Awaited<ReturnType<typeof listOwnersAndCampaigns>>;
 
-function TaskFields({ task, lists }: { task?: Task; lists: Lists }) {
+function TaskFields({ task, lists, campaignId }: { task?: Task; lists: Lists; campaignId?: string }) {
   return (
     <>
-      <select name="campaign_id" defaultValue={task?.campaign_id ?? ""} className={input} aria-label="Campaign">
+      <select name="campaign_id" defaultValue={task?.campaign_id ?? campaignId ?? ""} className={input} aria-label="Campaign">
         <option value="">No campaign</option>
         {lists.campaigns.map((c) => (
           <option key={c.campaign_id} value={c.campaign_id}>{c.campaign_id} {c.campaign_name}</option>
@@ -52,23 +54,26 @@ function TaskFields({ task, lists }: { task?: Task; lists: Lists }) {
   );
 }
 
-async function ManageContent() {
+async function ManageContent({ searchParams }: { searchParams: SearchParams }) {
   const datasetId = await getActiveDatasetId();
+  const sp = await searchParams;
+  const prefillTitle = typeof sp.title === "string" ? sp.title.slice(0, 200) : "";
+  const prefillCampaign = typeof sp.campaign === "string" ? sp.campaign : undefined;
   const [tasks, lists] = await Promise.all([listTasks(datasetId), listOwnersAndCampaigns(datasetId)]);
   const owner = (id: string | null) => lists.owners.find((o) => o.owner_id === id)?.owner_name ?? "–";
 
   return (
     <>
-      <Card>
+      <Card id="new-task" className={prefillTitle ? "ring-2 ring-lime" : undefined}>
         <CardHeader>
           <CardTitle>New task</CardTitle>
           <CardDescription>Saved to the database; every field is logged in edit_log.</CardDescription>
         </CardHeader>
         <CardContent>
           <form action={createTask} className="flex flex-wrap items-center gap-2">
-            <input name="title" required placeholder="Title" className={`${input} min-w-64 flex-1`} aria-label="Title" />
+            <input name="title" required placeholder="Title" defaultValue={prefillTitle} className={`${input} min-w-64 flex-1`} aria-label="Title" />
             <input name="description" placeholder="Description (optional)" className={`${input} min-w-48 flex-1`} aria-label="Description" />
-            <TaskFields lists={lists} />
+            <TaskFields lists={lists} campaignId={prefillCampaign} />
             <button type="submit" className="h-8 rounded-md bg-primary px-3 text-xs text-primary-foreground">Create</button>
           </form>
         </CardContent>
