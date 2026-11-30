@@ -13,7 +13,7 @@ import {
 
 /**
  * The dataset picked in the top bar, read from its cookie. An unknown or
- * missing cookie falls back to campusfest_2025.
+ * missing cookie falls back to DEFAULT_DATASET_ID (rdv_2026_plan, so a first visit shows the demo stories).
  *
  * This reads request data, so with Cache Components every caller must render
  * inside a <Suspense> boundary.

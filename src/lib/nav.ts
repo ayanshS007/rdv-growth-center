@@ -1,4 +1,4 @@
-import { Database, Gauge, ListChecks, type LucideIcon, Scale, Stethoscope } from "lucide-react";
+import { Database, Gauge, LayoutDashboard, ListChecks, type LucideIcon, Scale, Stethoscope } from "lucide-react";
 
 export interface NavItem {
   href: string;
@@ -9,6 +9,12 @@ export interface NavItem {
 
 /** The app's sections, in nav order. Descriptions come from CLAUDE.md. */
 export const NAV_ITEMS: NavItem[] = [
+  {
+    href: "/",
+    label: "Control Center",
+    description: "Everything at a glance: the north star, KPIs, funnel, trend, the bet board, open tasks and insights.",
+    icon: LayoutDashboard,
+  },
   {
     href: "/measure",
     label: "Measure",

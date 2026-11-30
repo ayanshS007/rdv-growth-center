@@ -3,10 +3,10 @@ import type { ThresholdStatus } from "@/lib/metrics/engine";
 import { cn } from "@/lib/utils";
 
 const STYLES: Record<ThresholdStatus, string> = {
-  scale: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  change: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  stop: "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300",
-  watch: "border-slate-500/40 bg-slate-500/10 text-slate-700 dark:text-slate-300",
+  scale: "border-transparent bg-status-scale text-white",
+  change: "border-transparent bg-status-change text-white",
+  stop: "border-transparent bg-status-stop text-white",
+  watch: "border-transparent bg-status-watch text-white",
 };
 
 export function StatusBadge({ status }: { status: ThresholdStatus | null }) {

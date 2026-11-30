@@ -11,7 +11,7 @@ export function SimulatedBadge({ compact = false }: { compact?: boolean }) {
   return (
     <Badge
       variant="outline"
-      className="border-simulated/40 bg-simulated/10 text-simulated-foreground"
+      className="border-navy/20 bg-simulated font-semibold text-simulated-foreground"
       title="Every row in this dataset is simulated (is_simulated = true), not sourced"
     >
       <FlaskConical aria-hidden />

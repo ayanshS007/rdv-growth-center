@@ -21,7 +21,8 @@ export const DATASETS = [
 export type Dataset = (typeof DATASETS)[number];
 export type DatasetId = Dataset["id"];
 
-export const DEFAULT_DATASET_ID: DatasetId = "campusfest_2025";
+/** First visit opens the simulated RDV 2026 plan, so the demo stories show straight away. */
+export const DEFAULT_DATASET_ID: DatasetId = "rdv_2026_plan";
 
 /** Cookie that remembers the dataset picked in the top bar. */
 export const DATASET_COOKIE = "rdv_dataset";

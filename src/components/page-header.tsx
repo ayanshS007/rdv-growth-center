@@ -21,7 +21,7 @@ export function PageHeader({ href }: { href: string }) {
   const item = getNavItem(href);
   return (
     <header className="flex flex-col gap-2">
-      <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+      <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight text-navy">
         <item.icon className="size-6" aria-hidden />
         {item.label}
       </h1>
