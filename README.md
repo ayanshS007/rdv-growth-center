@@ -11,7 +11,7 @@ It runs on two switchable datasets: the RISA-provided **CampusFest 2025** workbo
 | **1. Measure** | `/measure` | KPI cards vs target: unique external visitors (attendees), registrations, spend vs budget (with pacing), cost per attendee, and the projection to event day. Also a funnel chart with stage-to-stage conversion, the daily cumulative trend against the target version in force each day, a full campaign table and a date range. |
 | **2. Diagnose** | `/diagnose` | A bottleneck card: the funnel stage furthest below the dataset's median, shown for any stage and for per-person stages, with its evidence (n of N people). Week-on-week drivers of registrations (traffic vs conversion effects). A leaderboard vs each campaign's own plan. |
 | **3. Decide** | `/decide` | One row per campaign with a **scale / change / stop / watch** badge, the deciding metric, its value, the scale and stop marks, a one-line reason and the campaign's other rules. A **budget-move simulator**: move ₹X from campaign A to B and see projected attendees at each campaign's cost per attendee, with the assumption shown. A **RICE** priority list. |
-| **4. Manage** | `/manage`, `/data` | A tasks table and a Kanban (owner, due date, priority, status, campaign) with create and edit, saved to the database. A data grid to edit `daily_marketing` spend: each edit persists, is logged in `edit_log`, and the metrics recompute on the next read. The CampusFest 2025 reset button restores the imported data. |
+| **4. Manage** | `/manage`, `/data` | A tasks table and a Kanban (owner, due date, priority, status, campaign) with create and edit, saved to the database. A data grid to edit `daily_marketing` spend: each edit persists, is logged in `edit_log`, the metrics recompute on the next read, and **Undo** writes the old value back (linked by `reverts_edit_id`). The CampusFest 2025 reset button restores the imported data. |
 | **5. AI Copilot** | panel on every page | Gemini function calling with conversation history. It answers only from tool results that wrap the metrics layer, shows **Sources**, says plainly when the data cannot answer, and proposes tasks as cards. A task is created only when you click **Create**. |
 
 ## Architecture
@@ -174,7 +174,7 @@ Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm r
 - **Manage.**
   - The Kanban has no drag and drop: change status from the card.
   - The data grid edits only `daily_marketing` spend.
-  - Undo is possible from `edit_log` old values, but there is no undo button yet.
+  - The Undo button covers field edits of spend, tasks and thresholds; deleted rows are restored only by a reset.
 - **Copilot.**
   - History is text only: earlier tool results are not replayed.
   - Answers are not streamed.

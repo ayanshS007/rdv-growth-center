@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { resetCampusfest, updateSpend } from "@/app/actions/manage";
+import { resetCampusfest, undoEdit, updateSpend } from "@/app/actions/manage";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -52,7 +52,7 @@ async function DataContent({ searchParams }: { searchParams: SearchParams }) {
       .order("activity_id"),
     db
       .from("edit_log")
-      .select("id, table_name, row_id, field, old_value, new_value, edited_at, edited_by")
+      .select("id, table_name, row_id, action, field, old_value, new_value, edited_at, edited_by, reverts_edit_id")
       .eq("dataset_id", datasetId)
       .order("edited_at", { ascending: false })
       .limit(10),
@@ -121,7 +121,7 @@ async function DataContent({ searchParams }: { searchParams: SearchParams }) {
         <CardContent className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="text-left text-muted-foreground">
-              <tr>{["When", "Who", "Table", "Row", "Field", "Old", "New"].map((h) => <th key={h} className="py-1 pr-3">{h}</th>)}</tr>
+              <tr>{["When", "Who", "Table", "Row", "Field", "Old", "New", ""].map((h) => <th key={h} className="py-1 pr-3">{h}</th>)}</tr>
             </thead>
             <tbody>
               {((logRes.data ?? []) as Record<string, unknown>[]).map((e) => (
@@ -133,6 +133,16 @@ async function DataContent({ searchParams }: { searchParams: SearchParams }) {
                   <td className="py-1 pr-3">{String(e.field ?? "(row)")}</td>
                   <td className="max-w-40 truncate py-1 pr-3">{JSON.stringify(e.old_value)}</td>
                   <td className="max-w-40 truncate py-1 pr-3">{JSON.stringify(e.new_value)}</td>
+                  <td className="py-1">
+                    {e.action === "update" && ["daily_marketing", "tasks", "thresholds"].includes(String(e.table_name)) && !e.reverts_edit_id ? (
+                      <form action={undoEdit}>
+                        <input type="hidden" name="edit_id" value={String(e.id)} />
+                        <button type="submit" className="rounded border px-2 py-0.5">Undo</button>
+                      </form>
+                    ) : e.reverts_edit_id ? (
+                      `reverts #${String(e.reverts_edit_id)}`
+                    ) : null}
+                  </td>
                 </tr>
               ))}
             </tbody>

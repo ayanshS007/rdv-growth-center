@@ -73,3 +73,44 @@ export async function resetCampusfest(): Promise<void> {
   if (error) throw new Error(`Reset failed: ${error.message}`);
   refresh();
 }
+
+/** Tables whose field edits the app can undo, and each one's key column. */
+const UNDOABLE: Record<string, string> = { daily_marketing: "activity_id", tasks: "id", thresholds: "id" };
+
+/** Undoes one logged field edit: writes old_value back and marks the new log row as reverting it. */
+export async function undoEdit(f: FormData): Promise<void> {
+  const id = Number(str(f, "edit_id"));
+  if (!Number.isInteger(id)) throw new Error("Unknown edit.");
+  const datasetId = await getActiveDatasetId();
+  const editor = `${EDITOR} (undo #${id})`;
+  const db = getSupabaseAs(editor);
+  const { data: edit, error } = await db
+    .from("edit_log")
+    .select("id, dataset_id, table_name, row_id, action, field, old_value")
+    .eq("id", id)
+    .single();
+  if (error || !edit) throw new Error(`Edit #${id} not found.`);
+  const key = UNDOABLE[edit.table_name as string];
+  if (edit.action !== "update" || !key || !edit.field || edit.dataset_id !== datasetId) {
+    throw new Error("Only field edits of spend, tasks and thresholds in this dataset can be undone here.");
+  }
+  const { error: upd } = await db
+    .from(edit.table_name as string)
+    .update({ [edit.field as string]: edit.old_value })
+    .eq("dataset_id", datasetId)
+    .eq(key, edit.row_id as string);
+  if (upd) throw new Error(`Undo failed: ${upd.message}`);
+  // The trigger logged the revert; point it at the edit it undoes.
+  const { data: latest } = await db
+    .from("edit_log")
+    .select("id")
+    .eq("table_name", edit.table_name as string)
+    .eq("row_id", edit.row_id as string)
+    .eq("field", edit.field as string)
+    .eq("edited_by", editor)
+    .order("id", { ascending: false })
+    .limit(1);
+  const revertId = (latest as { id: number }[] | null)?.[0]?.id;
+  if (revertId) await db.from("edit_log").update({ reverts_edit_id: id }).eq("id", revertId);
+  refresh();
+}
