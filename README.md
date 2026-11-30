@@ -19,26 +19,26 @@ It runs on two switchable datasets: the RISA-provided **CampusFest 2025** workbo
 ```mermaid
 flowchart LR
   subgraph Browser
-    UI[Next.js pages<br/>Measure · Diagnose · Decide · Manage · Data]
-    CP[Copilot panel]
+    UI["Pages: Measure, Diagnose, Decide, Manage, Data"]
+    CP["Copilot panel"]
   end
-  subgraph Vercel[Next.js 16 server on Vercel]
-    RSC[Server components<br/>getMetrics()]
-    SA[Server actions<br/>tasks, spend edits, reset]
-    API[/api/copilot<br/>tool loop/]
-    TASKS[/api/tasks<br/>create on click/]
-    LLM[lib/llm<br/>Gemini provider<br/>retry + fallback]
+  subgraph Server["Next.js 16 on Vercel"]
+    RSC["Server components: getMetrics"]
+    SA["Server actions: tasks, spend edits, reset"]
+    API["POST /api/copilot: tool loop"]
+    TASKS["POST /api/tasks: create on click"]
+    LLM["lib/llm: Gemini provider, retry and fallback"]
   end
-  subgraph Supabase[Supabase Postgres, RLS on, secret key only]
-    MF[public.metrics_* SQL functions<br/>funnel · campaigns · targets · projection<br/>wow · bottleneck · threshold_status]
-    T[(Source tables per sheet<br/>+ tasks, thresholds, campaign_plans)]
-    LOG[(edit_log via trigger<br/>original_snapshot for reset)]
+  subgraph DB["Supabase Postgres, RLS on, secret key only"]
+    MF["public.metrics_* SQL functions"]
+    T[("Source tables per sheet, tasks, thresholds, campaign_plans")]
+    LOG[("edit_log by trigger, original_snapshot for reset")]
   end
-  G[Gemini API<br/>function calling]
+  G["Gemini API, function calling"]
   UI --> RSC --> MF --> T
   UI --> SA --> T --> LOG
   CP --> API --> LLM --> G
-  API -- tools --> MF
+  API -->|tools| MF
   CP --> TASKS --> T
 ```
 
