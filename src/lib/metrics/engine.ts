@@ -326,9 +326,14 @@ export interface ThresholdRule {
   change_at: number | null;
   stop_at: number | null;
   check_date: string | null;
-  /** Null when the metric has no value (see reason). */
+  /**
+   * Contiguous bands: scale at or better than scale_at, stop past stop_at, change in between;
+   * watch only with fewer than 30 confirmed or before the campaign starts. Null when the metric has no value.
+   */
   status: ThresholdStatus | null;
+  /** Why it is watch, or why there is no value. */
   reason: string | null;
+  confirmed: number | null;
   rationale: string | null;
   /** Thresholds are team assumptions, not sourced facts. */
   is_assumption: true;
@@ -432,7 +437,7 @@ export interface Metrics {
   wow(q: MetricsQuery & { driverMetric?: WowDriverMetric }): Promise<MetricResult<"wow", WowValues>>;
   /** 6. Each campaign's funnel stage furthest below the dataset's median conversion for that stage. */
   bottleneck(q: MetricsQuery): Promise<MetricResult<"bottleneck", BottleneckValues>>;
-  /** 7. Scale / change / stop / watch per campaign against its thresholds, respecting each direction. */
+  /** 7. Scale / change / stop per campaign against its thresholds (contiguous bands), watch when data is too thin. */
   thresholdStatus(q: MetricsQuery): Promise<MetricResult<"threshold_status", ThresholdValues>>;
 }
 

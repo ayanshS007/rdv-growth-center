@@ -9,22 +9,21 @@ import { HAS_MANAGEMENT_API, managementRunner } from "@/test/live-database";
 const LIVE_TIMEOUT = 60_000;
 
 describe.skipIf(!HAS_MANAGEMENT_API)("metrics SQL helpers (live database)", () => {
-  it("classifies thresholds as scale / watch / change / stop in either direction", async () => {
+  it("classifies contiguous bands: scale at scale_at, stop past stop_at, change in between, in either direction", async () => {
     const runner = managementRunner();
     // [value, direction, scale_at, change_at, stop_at, expected]
     const cases: [number | null, string, number, number, number, string | null][] = [
       [0.8, "higher_is_better", 0.72, 0.6, 0.5, "scale"],
       [0.72, "higher_is_better", 0.72, 0.6, 0.5, "scale"],
-      [0.66, "higher_is_better", 0.72, 0.6, 0.5, "watch"],
-      [0.6, "higher_is_better", 0.72, 0.6, 0.5, "watch"],
+      [0.66, "higher_is_better", 0.72, 0.6, 0.5, "change"],
       [0.55, "higher_is_better", 0.72, 0.6, 0.5, "change"],
-      [0.5, "higher_is_better", 0.72, 0.6, 0.5, "stop"],
-      [0.4, "higher_is_better", 0.72, 0.6, 0.5, "stop"],
+      [0.5, "higher_is_better", 0.72, 0.6, 0.5, "change"],
+      [0.49, "higher_is_better", 0.72, 0.6, 0.5, "stop"],
       [60, "lower_is_better", 67.32, 100.98, 134.64, "scale"],
-      [84.86, "lower_is_better", 67.32, 100.98, 134.64, "watch"],
-      [100.98, "lower_is_better", 67.32, 100.98, 134.64, "watch"],
-      [120, "lower_is_better", 67.32, 100.98, 134.64, "change"],
-      [134.64, "lower_is_better", 67.32, 100.98, 134.64, "stop"],
+      [67.32, "lower_is_better", 67.32, 100.98, 134.64, "scale"],
+      [84.86, "lower_is_better", 67.32, 100.98, 134.64, "change"],
+      [134.64, "lower_is_better", 67.32, 100.98, 134.64, "change"],
+      [140, "lower_is_better", 67.32, 100.98, 134.64, "stop"],
       [null, "lower_is_better", 67.32, 100.98, 134.64, null],
     ];
     const values = cases
