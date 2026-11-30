@@ -282,9 +282,14 @@ describe.skipIf(!HAS_SUPABASE_API)("metrics on campusfest_2025 (live database, k
   });
 
   describe("7. threshold status", () => {
-    it("has no rules for campusfest_2025 (thresholds are team assumptions; none are set)", async () => {
+    it("evaluates the team-default thresholds (assumptions): C02 is a stop, C04 a scale", async () => {
       const t = await metrics.thresholdStatus({ datasetId: CF });
-      expect(t.values).toEqual({ campaigns: [], rules: [] });
+      const status = (id: string) => t.values.campaigns.find((c) => c.campaign_id === id)?.status;
+      expect(t.values.rules).toHaveLength(14);
+      expect(status("C02")).toBe("stop"); // Rs 273.53 per attendee is past Rs 250; 58.6% show-up is below 60%
+      expect(status("C04")).toBe("scale"); // Rs 80.52 and 91.7%
+      expect(status("C01")).toBe("change"); // Rs 107.69 is between Rs 100 and Rs 250
+      for (const r of t.values.rules) expect(r.is_assumption).toBe(true);
       expect(t.notes.join(" ")).toMatch(/assumptions/);
     }, LIVE_TIMEOUT);
   });

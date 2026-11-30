@@ -82,7 +82,7 @@ describe.skipIf(!HAS_SUPABASE_API)("demo stories of rdv_2026_plan through the me
     expect(b.values.per_person_bottleneck).toMatchObject({ campaign_id: "RDV-B3", stage: "attended" });
   }, LIVE_TIMEOUT);
 
-  it("evaluates every bet's thresholds in their own direction; B1 is a scale", async () => {
+  it("evaluates every bet's thresholds in their own direction; B1 is a scale, B3's 66% show-up is a change", async () => {
     const t = await metrics.thresholdStatus({ datasetId: DS });
     expect(t.values.rules).toHaveLength(10);
     for (const r of t.values.rules) {
@@ -93,9 +93,20 @@ describe.skipIf(!HAS_SUPABASE_API)("demo stories of rdv_2026_plan through the me
       if (r.status === "stop") expect(better(r.stop_at!, r.value!)).toBe(true);
     }
     expect(t.values.campaigns.find((c) => c.campaign_id === "RDV-B1")!.status).toBe("scale");
+    expect(t.values.rules.find((r) => r.campaign_id === "RDV-B3" && r.metric === "show_up_rate")!.status).toBe("change");
+    expect(t.values.campaigns.find((c) => c.campaign_id === "RDV-B3")!.status).toBe("change");
     const b5Cost = t.values.rules.find((r) => r.campaign_id === "RDV-B5" && r.metric === "cost_per_attendee")!;
     expect(b5Cost.direction).toBe("lower_is_better");
     expect(b5Cost.value).toBe(campaign("RDV-B5").cost_per_attendee.value);
+  }, LIVE_TIMEOUT);
+
+  it("says watch, with the reason, before a campaign starts or under 30 confirmed", async () => {
+    const t = await metrics.thresholdStatus({ datasetId: DS, to: "2026-08-20" });
+    const b3 = t.values.rules.filter((r) => r.campaign_id === "RDV-B3");
+    for (const r of b3) {
+      expect(r.status).toBe("watch");
+      expect(r.reason).toMatch(/has not started|fewer than 30 confirmed/);
+    }
   }, LIVE_TIMEOUT);
 
   it("projects to the fest as of a date before it, using only data up to that date", async () => {
