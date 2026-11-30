@@ -48,10 +48,10 @@ describe("campaign outcomes on campusfest_2025 (known values)", () => {
 
   it("derives show-up rate and cost per attendee", () => {
     const c02 = campusfest.campaigns.find((c) => c.campaignId === "C02")!;
-    expect(c02.showUpRate).toBe(0.5);
+    expect(c02.attendeesPerRegistrant).toBe(0.5);
     expect(c02.costPerAttendee).toEqual({ status: "ok", value: 93_000 / 340 });
     const c04 = campusfest.campaigns.find((c) => c.campaignId === "C04")!;
-    expect(c04.showUpRate).toBeCloseTo(0.8556, 4);
+    expect(c04.attendeesPerRegistrant).toBeCloseTo(0.8556, 4);
     expect(c04.costPerAttendee.value).toBeCloseTo(80.52, 2);
   });
 });
@@ -89,7 +89,7 @@ describe("cost per attendee edge cases", () => {
   it('is "not modelled" (never 0) when spend is not modelled', () => {
     const out = computeCampaignOutcomes(tables, { spendNotModelled: ["A"] });
     const a = out.campaigns.find((c) => c.campaignId === "A")!;
-    expect(a).toMatchObject({ registrants: 1, attendees: 1, spendInr: 0, showUpRate: 1 });
+    expect(a).toMatchObject({ registrants: 1, attendees: 1, spendInr: 0, attendeesPerRegistrant: 1 });
     expect(a.costPerAttendee).toEqual({ status: "not_modelled", value: null });
   });
 
@@ -100,10 +100,10 @@ describe("cost per attendee edge cases", () => {
     expect(out.campaigns.find((c) => c.campaignId === "B")).toMatchObject({
       registrants: 1,
       attendees: 0,
-      showUpRate: 0,
+      attendeesPerRegistrant: 0,
       costPerAttendee: { status: "no_attendees", value: null },
     });
-    expect(out.campaigns.find((c) => c.campaignId === "C")).toMatchObject({ registrants: 0, showUpRate: null });
+    expect(out.campaigns.find((c) => c.campaignId === "C")).toMatchObject({ registrants: 0, attendeesPerRegistrant: null });
   });
 
   it("gives the same outcomes from SQL count rows", () => {

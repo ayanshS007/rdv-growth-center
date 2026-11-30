@@ -5,13 +5,17 @@
  *
  * 1. Read the enum values and name pools from campusfest_2025 (read only).
  * 2. Generate every row from the plan (pure, fixed seed) and validate it.
- * 3. Stage the rows in private.seed_staging, at most 1,000 rows per INSERT.
- * 4. private.apply_simulated_seed() deletes and rewrites the dataset, and its
- *    original_snapshot, in one transaction, tagged as an import so the
- *    edit-log trigger skips it.
- * 5. VACUUM (FULL, ANALYZE) each rewritten table: the rewrite leaves the old
- *    rows as dead space (a full copy of the dataset), and queries right after
- *    the load need fresh statistics.
+ * 3. private.clear_simulated_dataset() deletes the dataset's large tables
+ *    (people and everything hanging off them), tagged as an import.
+ * 4. VACUUM (FULL) those tables, so the old rows' space is given back BEFORE
+ *    the new rows are written. rdv_2026_plan is briefly empty here.
+ * 5. Stage the rows in private.seed_staging, at most 1,000 rows per INSERT.
+ * 6. private.apply_simulated_seed() rewrites the whole dataset from staging
+ *    in one transaction, tagged as an import so the edit-log trigger skips it.
+ *    No snapshot: the seed is deterministic, so re-running it restores the data.
+ * 7. VACUUM (FULL) the staging table and the small rewritten tables, and
+ *    ANALYZE the loaded ones (queries right after a load need fresh
+ *    statistics, or they can pick nested-loop plans and run for minutes).
  *
  * No `server-only` import: scripts and tests use this.
  */
@@ -40,7 +44,11 @@ export interface StageChunk {
 
 /** One INSERT per chunk of at most MAX_ROWS_PER_STATEMENT rows. Idempotent per (run, table, chunk). */
 export function buildStageChunks(dataset: GeneratedDataset, runId: string): StageChunk[] {
-  const all = [...dataset.tables, { table: "thresholds", rows: dataset.thresholds }];
+  const all = [
+    ...dataset.tables,
+    { table: "thresholds", rows: dataset.thresholds },
+    { table: "campaign_plans", rows: dataset.campaignPlans },
+  ];
   const chunks: StageChunk[] = [];
   for (const { table, rows } of all) {
     for (let i = 0, chunkNo = 0; i < rows.length; i += MAX_ROWS_PER_STATEMENT, chunkNo++) {
@@ -82,28 +90,58 @@ export function packRequests(chunks: readonly StageChunk[], maxBytes = MAX_REQUE
 
 export const stageRequestSql = (chunks: readonly StageChunk[]) => `-- seed:stage\n${chunks.map((c) => c.sql).join("\n")}`;
 
+/** Step 1: delete the large tables. Takes the new plan's campaign and owner ids (tasks must keep pointing at them). */
+export function clearSql(dataset: GeneratedDataset, editedBy: string): string {
+  const ids = (table: string, column: string) => {
+    const rows = dataset.tables.find((t) => t.table === table)?.rows ?? [];
+    return `array[${rows.map((r) => sqlLiteral(String(r[column]))).join(", ")}]::text[]`;
+  };
+  return `-- seed:clear
+set local statement_timeout = '15min';
+select private.clear_simulated_dataset(${sqlLiteral(dataset.datasetId)}, ${ids("campaigns", "campaign_id")}, ${ids("owners", "owner_id")}, ${sqlLiteral(editedBy)}) as counts`;
+}
+
 export function applySql(datasetId: string, runId: string, editedBy: string): string {
   return `-- seed:apply
 set local statement_timeout = '15min';
 select private.apply_simulated_seed(${sqlLiteral(datasetId)}, ${sqlLiteral(runId)}, ${sqlLiteral(editedBy)}) as counts`;
 }
 
-/** The tables a seed rewrites (plus the staging table it empties). */
-export const SEEDED_TABLES = [
-  ...SOURCE_TABLES.map((s) => `public.${s.table}`),
-  "public.thresholds",
+/** The large tables the clear step empties (and VACUUM FULL gives back), plus the snapshot table. */
+export const CLEARED_TABLES = [
+  "public.checkins",
+  "public.registration_history",
+  "public.registrations",
+  "public.interactions",
+  "public.daily_marketing",
+  "public.people",
   "public.original_snapshot",
+];
+
+/** After the load: the small tables the load rewrote, and the staging table it emptied, are compacted. */
+export const COMPACTED_AFTER_LOAD = [
+  "public.event",
+  "public.targets",
+  "public.owners",
+  "public.campaigns",
+  "public.thresholds",
+  "public.campaign_plans",
   "private.seed_staging",
 ];
 
+/** After the load: the large tables only need fresh statistics (they hold no dead rows: the clear step vacuumed them). */
+export const ANALYZED_AFTER_LOAD = SOURCE_TABLES.map((s) => `public.${s.table}`).filter(
+  (t) => !COMPACTED_AFTER_LOAD.includes(t),
+);
+
 /**
- * Gives back the space of the rows the rewrite replaced, and refreshes planner
- * statistics (without them the first queries after a load can pick
- * nested-loop plans and run for minutes). One statement per table, because
- * VACUUM cannot run inside a transaction. It locks the table for a few seconds.
+ * VACUUM cannot run inside a transaction, so one statement per table. FULL
+ * rewrites the table to give dead rows' space back to the operating system
+ * (it needs room for the live rows' copy, which is small once the dataset's
+ * rows are deleted); it locks the table for a few seconds.
  */
-export function vacuumSql(table: string): string {
-  return `-- seed:vacuum\nvacuum (full, analyze) ${table}`;
+export function vacuumSql(table: string, full = true): string {
+  return `-- seed:vacuum\nvacuum (${full ? "full, " : ""}analyze) ${table}`;
 }
 
 /** Database size and the size of every table in public and private (bytes, with indexes and TOAST). */
@@ -182,13 +220,16 @@ export interface TableTiming {
   ms: number;
 }
 
+export type SeedPhase = "clear" | "vacuum-cleared" | "stage" | "apply" | "vacuum-loaded";
+
 export interface SeedResult {
   dataset: GeneratedDataset;
   contentHash: string;
   runId: string;
+  clear: { ms: number; counts: Record<string, number> };
   stage: { requests: number; ms: number; tables: TableTiming[] };
   apply: { ms: number; counts: Record<string, number> };
-  vacuum: { ms: number; tables: { table: string; ms: number }[] };
+  vacuum: { ms: number; tables: { table: string; full: boolean; ms: number }[] };
 }
 
 export interface SeedOptions {
@@ -197,9 +238,11 @@ export interface SeedOptions {
   runId: string;
   /** Parallel staging requests. */
   concurrency?: number;
-  /** Runner for the one-transaction load: give it a long timeout and no retries. Defaults to `runner`. */
+  /** Runner for the clear, the one-transaction load and VACUUM: give it a long timeout and no retries. Defaults to `runner`. */
   applyRunner?: SqlRunner;
   log?: (line: string) => void;
+  /** Called as each phase starts (the seed script labels its size samples with it). */
+  onPhase?: (phase: SeedPhase) => void;
 }
 
 /** Generates, validates and hashes without touching the database (beyond the vocabulary read). */
@@ -212,15 +255,36 @@ export async function generateFromDatabase(runner: SqlRunner, plan: RdvPlan) {
   return { vocabulary, dataset, contentHash: contentHash(dataset) };
 }
 
+const parseCounts = (value: unknown) =>
+  (typeof value === "string" ? JSON.parse(value) : value) as Record<string, number>;
+
 export async function seedRdv2026(runner: SqlRunner, options: SeedOptions): Promise<SeedResult> {
   const log = options.log ?? (() => {});
+  const phase = options.onPhase ?? (() => {});
+  const longRunner = options.applyRunner ?? runner;
   const { plan, runId } = options;
 
   const started = performance.now();
   const { dataset, contentHash: hash } = await generateFromDatabase(runner, plan);
   log(`Generated ${dataset.tables.reduce((n, t) => n + t.rows.length, 0)} rows in ${Math.round(performance.now() - started)} ms (content hash ${hash.slice(0, 16)}…)`);
 
-  // Stage: requests run in parallel; each table's time is from its first request start to its last request end.
+  const vacuumed: SeedResult["vacuum"]["tables"] = [];
+  const vacuum = async (table: string, full: boolean) => {
+    const t0 = performance.now();
+    await longRunner.query(vacuumSql(table, full));
+    vacuumed.push({ table, full, ms: Math.round(performance.now() - t0) });
+  };
+
+  // 1-2. Delete the large tables, then give their space back before writing anything.
+  phase("clear");
+  const clearStarted = performance.now();
+  const [cleared] = await longRunner.query<{ counts: unknown }>(clearSql(dataset, options.editedBy));
+  const clear = { ms: Math.round(performance.now() - clearStarted), counts: parseCounts(cleared?.counts) };
+  phase("vacuum-cleared");
+  for (const table of CLEARED_TABLES) await vacuum(table, true);
+
+  // 3. Stage: requests run in parallel; each table's time is from its first request start to its last request end.
+  phase("stage");
   const chunks = buildStageChunks(dataset, runId);
   const requests = packRequests(chunks);
   const spans = new Map<string, { start: number; end: number; rows: number; chunks: number }>();
@@ -249,29 +313,26 @@ export async function seedRdv2026(runner: SqlRunner, options: SeedOptions): Prom
   const stageMs = performance.now() - stageStarted;
   const tables = [...spans].map(([table, s]) => ({ table, rows: s.rows, chunks: s.chunks, ms: Math.round(s.end - s.start) }));
 
+  // 4. Load everything in one transaction.
+  phase("apply");
   const applyStarted = performance.now();
-  const [applied] = await (options.applyRunner ?? runner).query<{ counts: unknown }>(
-    applySql(dataset.datasetId, runId, options.editedBy),
-  );
-  const counts = (typeof applied?.counts === "string" ? JSON.parse(applied.counts) : applied?.counts) as Record<string, number>;
+  const [applied] = await longRunner.query<{ counts: unknown }>(applySql(dataset.datasetId, runId, options.editedBy));
+  const counts = parseCounts(applied?.counts);
   const applyMs = performance.now() - applyStarted;
 
-  const vacuumStarted = performance.now();
-  const vacuumed: { table: string; ms: number }[] = [];
-  for (const table of SEEDED_TABLES) {
-    const t0 = performance.now();
-    await (options.applyRunner ?? runner).query(vacuumSql(table));
-    vacuumed.push({ table, ms: Math.round(performance.now() - t0) });
-  }
-  const vacuumMs = performance.now() - vacuumStarted;
+  // 5. Compact what the load deleted, refresh statistics on what it wrote.
+  phase("vacuum-loaded");
+  for (const table of COMPACTED_AFTER_LOAD) await vacuum(table, true);
+  for (const table of ANALYZED_AFTER_LOAD) await vacuum(table, false);
 
   return {
     dataset,
     contentHash: hash,
     runId,
+    clear,
     stage: { requests: requests.length, ms: Math.round(stageMs), tables },
     apply: { ms: Math.round(applyMs), counts },
-    vacuum: { ms: Math.round(vacuumMs), tables: vacuumed },
+    vacuum: { ms: vacuumed.reduce((n, v) => n + v.ms, 0), tables: vacuumed },
   };
 }
 

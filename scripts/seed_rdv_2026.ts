@@ -3,12 +3,16 @@
  * config/rdv_2026_plan.ts. Every planning number comes from that file.
  *
  * - Reads the enum values of campusfest_2025 (read only) and uses only those.
- * - Idempotent: deletes and rewrites rdv_2026_plan, and its original_snapshot,
+ * - Idempotent, and deterministic: the same config gives the same rows, so
+ *   rdv_2026_plan keeps no stored snapshot; re-running this IS its reset.
+ * - Deletes the old rows first (private.clear_simulated_dataset) and
+ *   VACUUMs (FULL) them away BEFORE writing the new ones, so the database
+ *   never holds two copies of the dataset. rdv_2026_plan is briefly empty.
+ * - Then stages the new rows (at most 1,000 rows per INSERT) and loads them
  *   in one transaction (private.apply_simulated_seed), tagged as an import so
  *   the edit-log trigger skips it. campusfest_2025 is never written.
- * - At most 1,000 rows per INSERT. Prints rows and timing per table.
- * - Then VACUUM (FULL, ANALYZE) each rewritten table, so a re-seed gives back
- *   the space of the rows it replaced, and reports the database size.
+ * - Samples the database size every few seconds while it runs and reports
+ *   the peak (budget: PEAK_SIZE_BUDGET_MB).
  * - Then verifies: database outcomes = generated outcomes, the per-campaign
  *   table, each demo story, the content hash, and that campusfest_2025 and
  *   the edit log did not change, and that the database is within its size budget.
@@ -31,6 +35,7 @@ import {
   VOCABULARY_DATASET_ID,
   generateFromDatabase,
   generatedOutcomes,
+  type SeedPhase,
   readDatabaseSizes,
   seedRdv2026,
   spendNotModelled,
@@ -42,9 +47,52 @@ import { createRunnerFromEnv, exitWithError, parseViaFlag } from "./lib/runner";
 
 const EDITED_BY = "scripts/seed_rdv_2026.ts";
 const APPLY_TIMEOUT_MS = 15 * 60_000;
-/** Size budget for the whole database (the Supabase project limit is higher; this leaves headroom for a re-seed). */
+/** Size budget for the whole database at rest. */
 const DATABASE_SIZE_BUDGET_MB = 250;
+/** Size budget while a re-seed runs (the database never holds two copies of the dataset). */
+const PEAK_SIZE_BUDGET_MB = 400;
+const SAMPLE_EVERY_MS = 3_000;
 const MB = 1024 * 1024;
+
+interface SizeSample {
+  phase: SeedPhase | "before";
+  bytes: number;
+  at: number;
+}
+
+/**
+ * Polls pg_database_size() while the seed runs. File sizes are physical, so a
+ * sample taken during the load transaction sees its rows before they commit.
+ */
+function startSizeSampler(runner: SqlRunner) {
+  const samples: SizeSample[] = [];
+  let phase: SizeSample["phase"] = "before";
+  let stopped = false;
+  const take = async () => {
+    const [row] = await runner.query<{ bytes: number | string }>(
+      "-- seed:size-sample\nselect pg_database_size(current_database())::bigint as bytes",
+    );
+    samples.push({ phase, bytes: Number(row.bytes), at: performance.now() });
+  };
+  const loop = (async () => {
+    while (!stopped) {
+      await take().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, SAMPLE_EVERY_MS));
+    }
+  })();
+  return {
+    setPhase(next: SeedPhase) {
+      phase = next;
+      void take().catch(() => {});
+    },
+    async stop() {
+      stopped = true;
+      await loop;
+      await take().catch(() => {});
+      return samples;
+    },
+  };
+}
 
 async function databaseHash(runner: SqlRunner, datasetId: string): Promise<DatabaseHash> {
   const [row] = await runner.query<{ content_hash: string; tables: unknown }>(databaseHashSql(datasetId));
@@ -106,6 +154,7 @@ async function main() {
       const { dataset, contentHash } = await generateFromDatabase(runner, RDV_2026_PLAN);
       for (const { table, rows } of dataset.tables) console.log(`  ${table.padEnd(22)} ${String(rows.length).padStart(7)} rows`);
       console.log(`  ${"thresholds".padEnd(22)} ${String(dataset.thresholds.length).padStart(7)} rows`);
+      console.log(`  ${"campaign_plans".padEnd(22)} ${String(dataset.campaignPlans.length).padStart(7)} rows`);
       console.log(`\nContent hash ${contentHash}\nDry run: nothing written.`);
       const ok = printReport(generatedOutcomes(dataset, RDV_2026_PLAN), markdown);
       process.exit(ok ? 0 : 1);
@@ -113,14 +162,28 @@ async function main() {
 
     const campusfestBefore = await databaseHash(runner, VOCABULARY_DATASET_ID);
     const editLogBefore = await editLogCount(runner);
+    const sizeBefore = (await readDatabaseSizes(runner)).databaseBytes;
 
-    const result = await seedRdv2026(runner, {
-      plan: RDV_2026_PLAN,
-      editedBy: EDITED_BY,
-      runId: `${ds}-${new Date().toISOString()}-${randomUUID().slice(0, 8)}`,
-      applyRunner,
-      log: (line) => console.log(line),
-    });
+    const sampler = startSizeSampler(runner);
+    let samples: SizeSample[] = [];
+    let result: Awaited<ReturnType<typeof seedRdv2026>>;
+    try {
+      result = await seedRdv2026(runner, {
+        plan: RDV_2026_PLAN,
+        editedBy: EDITED_BY,
+        runId: `${ds}-${new Date().toISOString()}-${randomUUID().slice(0, 8)}`,
+        applyRunner,
+        log: (line) => console.log(line),
+        onPhase: (phase) => sampler.setPhase(phase),
+      });
+    } finally {
+      samples = await sampler.stop();
+    }
+
+    console.log(`\nCleared the old rows (one transaction): ${result.clear.ms} ms`);
+    for (const [table, n] of Object.entries(result.clear.counts)) {
+      console.log(`  ${table.padEnd(22)} ${String(n).padStart(7)} rows deleted`);
+    }
 
     console.log(`\nStaged in private.seed_staging: ${result.stage.requests} requests, ${result.stage.ms} ms`);
     console.log(`  ${"table".padEnd(22)} ${"rows".padStart(7)} ${"chunks".padStart(7)} ${"ms".padStart(7)}`);
@@ -128,19 +191,37 @@ async function main() {
       console.log(`  ${t.table.padEnd(22)} ${String(t.rows).padStart(7)} ${String(t.chunks).padStart(7)} ${String(t.ms).padStart(7)}`);
     }
 
-    console.log(`\nLoaded in one transaction (delete + rewrite + snapshot): ${result.apply.ms} ms`);
+    console.log(`\nLoaded in one transaction (no snapshot: re-running the seed restores the plan): ${result.apply.ms} ms`);
     const problems: string[] = [];
     const expected: Record<string, number> = Object.fromEntries(result.dataset.tables.map((t) => [t.table, t.rows.length]));
     expected.thresholds = result.dataset.thresholds.length;
-    expected.original_snapshot = result.dataset.tables.reduce((n, t) => n + t.rows.length, 0);
+    expected.campaign_plans = result.dataset.campaignPlans.length;
     for (const [table, want] of Object.entries(expected)) {
       const got = result.apply.counts[table];
       console.log(`  ${table.padEnd(22)} ${String(got).padStart(7)} rows${got === want ? "" : `  (expected ${want})`}`);
       if (got !== want) problems.push(`${table}: loaded ${got} rows, generated ${want}`);
     }
 
-    console.log(`\nVacuumed (full, analyze): ${result.vacuum.ms} ms`);
-    for (const v of result.vacuum.tables) console.log(`  ${v.table.padEnd(30)} ${String(v.ms).padStart(7)} ms`);
+    console.log(`\nVacuumed: ${result.vacuum.ms} ms`);
+    for (const v of result.vacuum.tables) {
+      console.log(`  ${v.table.padEnd(30)} ${(v.full ? "full, analyze" : "analyze").padEnd(14)} ${String(v.ms).padStart(7)} ms`);
+    }
+
+    const peak = samples.reduce((max, x) => (x.bytes > max.bytes ? x : max), { phase: "before", bytes: sizeBefore, at: 0 } as SizeSample);
+    console.log(`\nDatabase size during the re-seed (${samples.length} samples, every ${SAMPLE_EVERY_MS / 1000} s)`);
+    console.log(`  before   ${(sizeBefore / MB).toFixed(1).padStart(7)} MB`);
+    const phases: SizeSample["phase"][] = ["clear", "vacuum-cleared", "stage", "apply", "vacuum-loaded"];
+    for (const p of phases) {
+      const inPhase = samples.filter((x) => x.phase === p);
+      if (!inPhase.length) continue;
+      const max = Math.max(...inPhase.map((x) => x.bytes));
+      const min = Math.min(...inPhase.map((x) => x.bytes));
+      console.log(`  ${p.padEnd(15)} ${(min / MB).toFixed(1).padStart(7)} – ${(max / MB).toFixed(1)} MB`);
+    }
+    console.log(`  peak     ${(peak.bytes / MB).toFixed(1).padStart(7)} MB (during ${peak.phase}; budget ${PEAK_SIZE_BUDGET_MB} MB)`);
+    if (peak.bytes / MB > PEAK_SIZE_BUDGET_MB) {
+      problems.push(`the database peaked at ${(peak.bytes / MB).toFixed(1)} MB during the re-seed, over the ${PEAK_SIZE_BUDGET_MB} MB budget`);
+    }
 
     // Verify -------------------------------------------------------------------------------
     console.log("\nVerifying");
@@ -182,7 +263,7 @@ async function main() {
       console.error(`\n${problems.length} problem(s):\n  ${problems.join("\n  ")}`);
       process.exit(1);
     }
-    console.log(`\nSeed complete. reset_dataset('${ds}') restores these values.`);
+    console.log(`\nSeed complete. To restore ${ds}, re-run this seed (it keeps no snapshot).`);
   } finally {
     await runner.close();
     await applyRunner.close();

@@ -618,22 +618,25 @@ export const RDV_2026_PLAN: RdvPlan = {
     },
   ],
 
-  /** Decision thresholds seeded per bet. All are assumptions. */
+  /**
+   * Decision thresholds seeded per bet. All are assumptions. The metrics layer reads them as: scale at or
+   * better than scale_at, stop at or worse than stop_at, change worse than change_at, watch in between.
+   */
   thresholds: {
     checkDate: null, // assumption: the rule applies on any check date
     costPerAttendee: {
       metric: "cost_per_attendee",
       direction: "lower_is_better",
       scaleAtMultipleOfPlan: 1, // assumption: scale at or below the planned cost per head
-      changeAtMultipleOfPlan: 1.5, // assumption: change up to 1.5x the planned cost per head
-      stopAboveMultipleOfPlan: 2, // assumption: stop above 2x the planned cost per head
+      changeAtMultipleOfPlan: 1.5, // assumption: watch up to 1.5x the planned cost per head, change above it
+      stopAboveMultipleOfPlan: 2, // assumption: stop at 2x the planned cost per head or more
     },
     showUpRate: {
       metric: "show_up_rate",
       direction: "higher_is_better",
       scaleAt: 0.72, // assumption: scale at 72% or more (the deck's show-up rate)
-      changeAt: 0.6, // assumption: change at 60% or more
-      stopBelow: 0.5, // assumption: stop below 50%
+      changeAt: 0.6, // assumption: watch from 60% up to 72%, change below 60%
+      stopBelow: 0.5, // assumption: stop at 50% or less
     },
   },
 

@@ -14,13 +14,14 @@ export function contentHash(dataset: GeneratedDataset): string {
     for (const row of rows) hash.update(`${table}\t${JSON.stringify(row)}\n`);
   }
   for (const row of dataset.thresholds) hash.update(`thresholds\t${JSON.stringify(row)}\n`);
+  for (const row of dataset.campaignPlans) hash.update(`campaign_plans\t${JSON.stringify(row)}\n`);
   return hash.digest("hex");
 }
 
 /**
  * The same idea in the database: an md5 per table over the dataset's rows in
- * key order (thresholds without their generated id and timestamps, the
- * snapshot without captured_at), and an md5 over those. Equal across two
+ * key order (thresholds and campaign plans without their generated id and
+ * timestamps, the snapshot without captured_at), and an md5 over those. Equal across two
  * seeds means the stored content is identical.
  */
 export function databaseHashSql(datasetId: string): string {
@@ -40,6 +41,11 @@ export function databaseHashSql(datasetId: string): string {
       "thresholds",
       "(t.dataset_id, t.is_simulated, t.campaign_id, t.metric, t.direction, t.scale_at, t.change_at, t.stop_at, t.check_date, t.rationale)::text",
       "campaign_id, metric",
+    ],
+    [
+      "campaign_plans",
+      "(t.dataset_id, t.is_simulated, t.campaign_id, t.kind, t.planned_attendees, t.planned_sign_ups, t.planned_impressions, t.planned_spend_inr, t.spend_modelled, t.basis)::text",
+      "campaign_id",
     ],
     ["original_snapshot", "(t.table_name, t.row_key, t.row_data)::text", "table_name, row_key"],
   ];

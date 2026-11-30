@@ -28,6 +28,8 @@ export interface GeneratedDataset {
   tables: GeneratedTable[];
   /** Threshold rows without id/created_at/updated_at (the database fills those). */
   thresholds: DbRow[];
+  /** One campaign_plans row per campaign (planned figures and whether spend is modelled), without timestamps. */
+  campaignPlans: DbRow[];
 }
 
 // --- Time (IST, whole seconds) ------------------------------------------------------------
@@ -780,7 +782,7 @@ export function generateRdvPlan(plan: RdvPlan, vocabulary: Vocabulary): Generate
           rationale:
             `Assumption: scale at or below the planned cost per attendee (${inr(round2(plannedCost))} = ` +
             `${inr(c.plannedBudgetInr)} / ${c.plannedAttendees.toLocaleString("en-IN")} planned attendees); ` +
-            `change up to ${cost.changeAtMultipleOfPlan}x; stop above ${cost.stopAboveMultipleOfPlan}x.`,
+            `watch up to ${cost.changeAtMultipleOfPlan}x; change above it; stop at ${cost.stopAboveMultipleOfPlan}x or more.`,
         },
         {
           dataset_id: ds,
@@ -794,10 +796,30 @@ export function generateRdvPlan(plan: RdvPlan, vocabulary: Vocabulary): Generate
           check_date: thr.checkDate,
           rationale:
             `Assumption: scale at a show-up rate of ${percent(show.scaleAt)} or more (the deck's target); ` +
-            `change at ${percent(show.changeAt)} or more; stop below ${percent(show.stopBelow)}.`,
+            `watch from ${percent(show.changeAt)}; change below ${percent(show.changeAt)}; stop at ${percent(show.stopBelow)} or less.`,
         },
       ];
     });
+
+  // --- campaign plans (planned figures; whether spend is modelled) -----------------------------
+
+  const campaignPlans: DbRow[] = plan.campaigns.map((c) => ({
+    dataset_id: ds,
+    is_simulated: true,
+    campaign_id: c.id,
+    kind: c.kind,
+    planned_attendees: c.plannedAttendees,
+    planned_sign_ups: c.plannedSignUps,
+    planned_impressions: c.plannedImpressions,
+    planned_spend_inr: c.spendModelled ? c.plannedBudgetInr : null,
+    spend_modelled: c.spendModelled,
+    basis:
+      c.kind === "bet"
+        ? "Planned attendees: deck slide 2. Planned spend: deck model (slide 2 rounds it). " +
+          "Assumption: planned sign-ups and impressions split the deck funnel in proportion to planned attendees."
+        : "Assumption: the base attendees split across the always-on channels; sign-ups = attendees / the deck " +
+          "show-up rate. Spend is existing RDV spend that is not modelled (recorded as 0).",
+  }));
 
   const tables: GeneratedTable[] = [
     { table: "event", rows: event },
@@ -813,5 +835,5 @@ export function generateRdvPlan(plan: RdvPlan, vocabulary: Vocabulary): Generate
   ];
   const order = SOURCE_TABLES.map((s) => s.table).join(",");
   if (tables.map((x) => x.table).join(",") !== order) throw new Error("tables are not in SOURCE_TABLES order");
-  return { datasetId: ds, tables, thresholds };
+  return { datasetId: ds, tables, thresholds, campaignPlans };
 }
